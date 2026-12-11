@@ -9,8 +9,10 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +46,8 @@ var tmpl = template.Must(template.New("index").Funcs(template.FuncMap{
 	"promptTruncated": promptTruncated,
 	"durationLabel":   durationLabel,
 	"charVariant":     charVariant,
+	"usd":             formatUSD,
+	"tokens":          formatTokens,
 }).Parse(indexHTML))
 
 // promptPreviewMax is the most characters of a prompt shown inline on a
@@ -73,27 +77,142 @@ func promptPreview(s string) string {
 type pageData struct {
 	Tasks        []store.Task
 	Projects     []string
+	FragmentURL  string // /fragment plus the current filter, for HTMX polling
 	RunningCount int
 	OfficeDesks  []officeDesk
+	BenchSlots   []benchSlot // fixed 6-slot "available" bench beside the desks
+	Usage        usageSummary
 }
 
-// officeDesk is one desk of the "OFFICE NOW" mini scene. Variant is the
-// character variant shown at the desk: for an occupied desk it is the
-// occupying task's variant (see charVariant); for an empty desk it falls
-// back to the desk index so the empty office keeps its usual look.
+// modelUsage is the aggregated consumption for one model across all finished
+// runs that recorded numeric usage.
+type modelUsage struct {
+	Model     string
+	Tasks     int
+	TokensIn  int64
+	TokensOut int64
+	CostUSD   float64
+}
+
+// usageSummary is the global consumption card: totals over all tasks plus a
+// per-model breakdown sorted by cost (then total tokens).
+type usageSummary struct {
+	Tasks     int
+	TokensIn  int64
+	TokensOut int64
+	CostUSD   float64
+	Models    []modelUsage
+	HasData   bool
+}
+
+// buildUsageSummary sums the structured numeric fields stored on finished
+// tasks. Tasks without a CostNote never ran (queued/running) and are skipped.
+// Legacy rows that only have the human-readable CostNote but no numeric
+// fields (all zero) are also skipped: their cost is not counted.
+func buildUsageSummary(tasks []store.Task) usageSummary {
+	byModel := map[string]*modelUsage{}
+	var s usageSummary
+	for _, t := range tasks {
+		if t.CostNote == "" {
+			continue
+		}
+		if t.CostUSD == 0 && t.TokensIn == 0 && t.TokensOut == 0 {
+			continue
+		}
+		model := t.Model
+		if model == "" {
+			model = "unknown"
+		}
+		u := byModel[model]
+		if u == nil {
+			u = &modelUsage{Model: model}
+			byModel[model] = u
+		}
+		u.Tasks++
+		u.TokensIn += t.TokensIn
+		u.TokensOut += t.TokensOut
+		u.CostUSD += t.CostUSD
+		s.Tasks++
+		s.TokensIn += t.TokensIn
+		s.TokensOut += t.TokensOut
+		s.CostUSD += t.CostUSD
+	}
+	for _, u := range byModel {
+		s.Models = append(s.Models, *u)
+	}
+	sort.Slice(s.Models, func(i, j int) bool {
+		a, b := s.Models[i], s.Models[j]
+		if a.CostUSD != b.CostUSD {
+			return a.CostUSD > b.CostUSD
+		}
+		at, bt := a.TokensIn+a.TokensOut, b.TokensIn+b.TokensOut
+		if at != bt {
+			return at > bt
+		}
+		return a.Model < b.Model
+	})
+	s.HasData = s.Tasks > 0
+	return s
+}
+
+// formatUSD renders a USD amount compactly (up to 6 decimals, trailing zeros
+// trimmed), matching the per-task cost note's format.
+func formatUSD(cost float64) string {
+	s := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(cost, 'f', 6, 64), "0"), ".")
+	if s == "" || s == "-0" {
+		s = "0"
+	}
+	return "$" + s
+}
+
+// formatTokens renders an integer token count with comma separators.
+func formatTokens(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b []byte
+	for i, c := range []byte(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b = append(b, ',')
+		}
+		b = append(b, c)
+	}
+	if neg {
+		return "-" + string(b)
+	}
+	return string(b)
+}
+
+// officeDesk is one desk of the simplified "OFFICE NOW" scene: a monitor and,
+// when occupied, the mini coworker seen from behind (variant shared with the
+// task's own card via charVariant). Active means a running task. A failed
+// task does not keep a desk — only active work sits at a desk; everyone else
+// (idle or failed) shows up as available on the bench instead. An idle desk
+// draws no character; see officeBench for where that character's variant
+// shows up instead.
 type officeDesk struct {
 	Active  bool
 	Variant int
 	TaskID  string
+	Project string
+}
+
+// benchSlot is one of the six fixed "available" slots beside the desks.
+// Taken means the variant is currently occupying a desk (running), so the
+// bench renders that slot empty instead of drawing the character.
+type benchSlot struct {
+	Variant int
+	Taken   bool
 }
 
 // charVariant returns the deterministic character variant (0-4) for a task:
 // FNV-1a (32-bit) over the task ID bytes, modulo 5, matching the five
-// mini-char palettes (variant 0 has a beard, variant 1 wears glasses, and
-// variant 2 has a mustache). The same index drives the large character on
-// the task's own card and the mini character at the desk the task occupies
-// while running, so a task always renders as the same person in both places.
-// No state is stored.
+// character palettes (on the large card character, variant 0 has a beard,
+// variant 1 wears glasses, and variant 2 has a mustache; the mini character
+// at the desk is seen from behind and draws no facial features). The same
+// index drives the large character on the task's own card and the mini
+// character at the desk the task occupies while running, so a task always
+// renders as the same person in both places. No state is stored.
 func charVariant(id string) int {
 	h := uint32(2166136261)
 	for i := 0; i < len(id); i++ {
@@ -115,17 +234,15 @@ func preferredDesk(id string) int {
 	return int(h % 5)
 }
 
-// officeDesks builds the 5 desks of the mini office scene from all tasks.
-// Each running task takes its preferredDesk; on collision it probes the
-// following desks circularly for the first free one. Running tasks are
-// processed in ID order so the assignment is stable across reloads, and
-// at most five tasks (one per desk) are placed. Empty desks show the
-// character variant matching their index, as before.
+// officeDesks builds the 5 desks of the office scene from all tasks. Only
+// running tasks occupy a desk — a failed task does not keep its seat, it
+// goes back to being available on the bench like any other idle agent. Each
+// running task takes its preferredDesk; on collision it probes the following
+// desks circularly for the first free one. Running tasks are processed in ID
+// order so the assignment is stable across reloads. At most five tasks (one
+// per desk) are placed.
 func officeDesks(tasks []store.Task) []officeDesk {
 	desks := make([]officeDesk, 5)
-	for i := range desks {
-		desks[i] = officeDesk{Variant: i}
-	}
 	var running []store.Task
 	for _, t := range tasks {
 		if t.Status == store.StatusRunning {
@@ -133,17 +250,44 @@ func officeDesks(tasks []store.Task) []officeDesk {
 		}
 	}
 	sort.Slice(running, func(i, j int) bool { return running[i].ID < running[j].ID })
+
 	for _, t := range running {
 		start := preferredDesk(t.ID)
 		for k := 0; k < 5; k++ {
 			idx := (start + k) % 5
-			if !desks[idx].Active {
-				desks[idx] = officeDesk{Active: true, Variant: charVariant(t.ID), TaskID: t.ID}
+			if desks[idx].TaskID == "" {
+				desks[idx] = officeDesk{
+					Active:  true,
+					Variant: charVariant(t.ID),
+					TaskID:  t.ID,
+					Project: t.Project,
+				}
 				break
 			}
 		}
 	}
 	return desks
+}
+
+// officeBench computes the six fixed "available" slots beside the desks. A
+// variant is busy when some desk is occupied (running) by a task that
+// hashes to it via charVariant; a busy variant's bench slot renders empty
+// instead of drawing the character, so the bench visibly empties as work
+// gets picked up. With five character variants and six slots, slot 5 reuses
+// variant 0's palette.
+func officeBench(desks []officeDesk) []benchSlot {
+	var busy [5]bool
+	for _, d := range desks {
+		if d.Active {
+			busy[d.Variant] = true
+		}
+	}
+	slots := make([]benchSlot, 6)
+	for i := range slots {
+		v := i % 5
+		slots[i] = benchSlot{Variant: v, Taken: busy[v]}
+	}
+	return slots
 }
 
 // durationLabel renders how long a task has run (or ran), e.g.
@@ -188,6 +332,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleIndex(st))
+	mux.HandleFunc("GET /fragment", handleFragment(st))
 	mux.HandleFunc("POST /tasks/{id}/run", handleRun(st))
 	mux.HandleFunc("POST /tasks/{id}/done", handleSetStatus(st, store.StatusDone))
 	mux.HandleFunc("POST /tasks/{id}/fail", handleSetStatus(st, store.StatusFailed))
@@ -200,28 +345,72 @@ func main() {
 	}
 }
 
+// loadPageData gathers everything the dashboard (and its polled fragment)
+// needs. Office occupancy and usage are global even when the task grid is
+// filtered by project.
+func loadPageData(st *store.Store, project string) (pageData, error) {
+	tasks, err := st.List(project)
+	if err != nil {
+		return pageData{}, err
+	}
+	projects := distinctProjects(tasks)
+	all, err := st.List("")
+	if err != nil {
+		return pageData{}, err
+	}
+	if project == "" {
+		projects = distinctProjects(all)
+	}
+	running := 0
+	for _, t := range all {
+		if t.Status == store.StatusRunning {
+			running++
+		}
+	}
+	fragmentURL := "/fragment"
+	if project != "" {
+		fragmentURL += "?project=" + url.QueryEscape(project)
+	}
+	desks := officeDesks(all)
+	return pageData{
+		Tasks:        tasks,
+		Projects:     projects,
+		FragmentURL:  fragmentURL,
+		RunningCount: running,
+		OfficeDesks:  desks,
+		BenchSlots:   officeBench(desks),
+		Usage:        buildUsageSummary(all),
+	}, nil
+}
+
 func handleIndex(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		project := r.URL.Query().Get("project")
-		tasks, err := st.List(project)
+		data, err := loadPageData(st, r.URL.Query().Get("project"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		projects := distinctProjects(tasks)
-		// Office occupancy is global, even when the grid is filtered.
-		all, _ := st.List("")
-		if project == "" {
-			projects = distinctProjects(all)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := tmpl.Execute(w, data); err != nil {
+			log.Printf("template error: %v", err)
 		}
-		running := 0
-		for _, t := range all {
-			if t.Status == store.StatusRunning {
-				running++
-			}
+	}
+}
+
+// handleFragment serves only the dynamic dashboard block (usage summary,
+// OFFICE NOW scene, and task grid). HTMX polls it and swaps it in place, so
+// the header, filters, page scroll, and the rest of the page stay untouched.
+func handleFragment(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := loadPageData(st, r.URL.Query().Get("project"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, pageData{Tasks: tasks, Projects: projects, RunningCount: running, OfficeDesks: officeDesks(all)}); err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		if err := tmpl.ExecuteTemplate(w, "live", data); err != nil {
 			log.Printf("template error: %v", err)
 		}
 	}
@@ -311,10 +500,11 @@ const indexHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>orq - Task Office</title>
+<title>orq - ERRETE Office</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
 <style>
   :root {
     --ink: #141726;
@@ -381,48 +571,118 @@ const indexHTML = `<!DOCTYPE html>
   .btn-fail { background: var(--red); color: #fff3f3; }
   .btn-log { background: #d6e4ff; }
 
+  .usage {
+    margin-top: 22px; background: var(--paper); border: 4px solid var(--ink); box-shadow: 8px 8px 0 var(--shadow);
+    padding: 14px 16px 16px;
+  }
+  .usage-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    margin-bottom: 12px; font-family: "Press Start 2P", monospace; font-size: 9px; text-transform: uppercase;
+  }
+  .usage-title { background: var(--ink); color: var(--gb-light); padding: 6px 8px; }
+  .usage-count { background: #b9c4a8; border: 3px solid var(--ink); padding: 5px 7px; white-space: nowrap; }
+  .usage-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .usage-stat {
+    background: #fffdf2; border: 3px solid var(--ink); box-shadow: 3px 3px 0 var(--shadow);
+    padding: 9px 11px; min-width: 0;
+  }
+  .usage-stat-label {
+    display: block; font-family: "Press Start 2P", monospace; font-size: 8px; text-transform: uppercase; color: #5d5744;
+  }
+  .usage-stat-value {
+    display: block; margin-top: 8px; font-family: "Press Start 2P", monospace;
+    font-size: clamp(12px, 1.8vw, 18px); color: var(--gb-deep); word-break: break-word;
+  }
+  .usage-table-wrap { margin-top: 14px; overflow-x: auto; }
+  .usage-table { width: 100%; border-collapse: collapse; font-size: 18px; }
+  .usage-table th {
+    font-family: "Press Start 2P", monospace; font-size: 8px; text-transform: uppercase; text-align: right;
+    padding: 7px 8px; border-bottom: 3px solid var(--ink); color: var(--gb-deep); white-space: nowrap;
+  }
+  .usage-table td { padding: 7px 8px; border-bottom: 2px dashed #cfc294; text-align: right; white-space: nowrap; }
+  .usage-table th:first-child, .usage-table td:first-child { text-align: left; }
+  .usage-table tr:last-child td { border-bottom: none; }
+  .usage-model {
+    font-family: "Press Start 2P", monospace; font-size: 8px;
+    max-width: 360px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .usage-empty {
+    margin: 0; padding: 14px 12px; border: 3px dashed var(--ink); background: #fffdf2;
+    text-align: center; font-size: 21px; color: var(--gb-deep);
+  }
+  @media (max-width: 640px) {
+    .usage-totals { grid-template-columns: 1fr; }
+  }
+
   .mini-office {
-    margin-top: 22px; background: #39415e; border: 4px solid var(--ink); box-shadow: 8px 8px 0 var(--shadow);
-    padding: 12px 16px 14px;
+    margin-top: 22px; background: var(--paper); border: 4px solid var(--ink); box-shadow: 8px 8px 0 var(--shadow);
+    padding: 12px 16px 16px;
   }
   .mini-office-head {
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    font-family: "Press Start 2P", monospace; font-size: 9px; text-transform: uppercase; color: var(--paper);
+    font-family: "Press Start 2P", monospace; font-size: 9px; text-transform: uppercase; color: var(--ink);
     margin-bottom: 12px;
   }
   .mini-office-count { background: #b9c4a8; color: var(--ink); border: 3px solid var(--ink); padding: 5px 7px; white-space: nowrap; }
   .mini-office-count--on { background: var(--amber); }
-  .mini-desks {
-    display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; align-items: end;
-    padding-top: 10px; border-top: 3px solid rgba(255, 246, 216, 0.18);
+
+  /* OFFICE NOW: a compact scene using the same pixel style as the task
+     cards below (Game Boy palette, hard pixel borders, "Press Start 2P").
+     Five desk slots show a monitor and, when occupied, the mini coworker
+     seen from behind (same mini-char-N palette as the task's own card via
+     charVariant). A fixed six-slot "available" bench sits beside the desks:
+     a slot renders its character when that variant is idle, and an empty
+     dashed outline when it is occupying a desk. No walls, furniture or
+     decor — just the desks and the bench. */
+  .office-scene {
+    display: grid; grid-template-columns: 1fr 170px; gap: 18px;
+    max-width: 880px; margin: 0 auto;
   }
-  .mini-desk { display: flex; flex-direction: column; align-items: center; min-width: 0; position: relative; }
-  .mini-lamp { width: 9px; height: 9px; border: 2px solid var(--ink); background: #5b657f; margin-bottom: 5px; }
-  .mini-desk.is-active .mini-lamp { background: var(--amber); }
-  .mini-screen {
-    display: block; width: min(88px, 100%); height: 40px; position: relative;
-    background: #141726; border: 3px solid var(--ink);
+  .office-floor { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 10px; }
+  .office-desk { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .office-slot {
+    position: relative; width: 100%; aspect-ratio: 1 / 1.05; min-height: 78px;
+    background: #2b3350; border: 3px solid var(--ink);
+    display: flex; align-items: flex-end; justify-content: center;
   }
-  .mini-desk.is-active .mini-screen {
-    background: var(--gb-light); animation: screen-flicker 0.7s steps(2, end) infinite;
+  .office-slot.is-active { background: #23404d; box-shadow: inset 0 0 0 3px rgba(255, 183, 3, 0.35); }
+  .office-slot.is-idle { opacity: 0.55; }
+  .office-monitor { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: 32px; z-index: 1; }
+  .office-screen { display: block; height: 17px; background: var(--ink); border: 2px solid var(--shadow); }
+  .office-slot.is-active .office-screen { background: var(--gb-light); animation: screen-flicker 0.7s steps(2, end) infinite; }
+  .office-stand { display: block; width: 8px; height: 4px; background: var(--shadow); margin: 0 auto; }
+  .office-slot .mini-char { bottom: 4px; z-index: 2; }
+  .office-slot.is-active .mini-char { animation: mini-bob 0.45s steps(2, end) infinite; }
+  .office-desk-label {
+    font-family: "Press Start 2P", monospace; font-size: 7px; line-height: 1.6;
+    text-align: center; color: var(--ink); text-transform: uppercase;
   }
-  .mini-desk.is-active .mini-screen::after {
-    content: "_"; position: absolute; right: 5px; bottom: 1px;
-    font-family: "Press Start 2P", monospace; font-size: 8px; color: var(--gb-deep);
-    animation: blink 0.5s steps(1, end) infinite;
+  .office-desk-label b { display: block; color: var(--gb-deep); }
+
+  .office-bench { border-left: 3px dashed var(--ink); padding-left: 14px; }
+  .office-bench h3 {
+    font-family: "Press Start 2P", monospace; font-size: 8px; margin: 0 0 10px;
+    color: var(--ink); text-transform: uppercase;
   }
-  .mini-stand { display: block; width: 14px; height: 6px; background: var(--ink); }
-  .mini-deskbar { display: block; width: min(116px, 100%); height: 10px; background: #d99a55; border: 3px solid var(--ink); position: relative; z-index: 3; }
-  /* Tiny seated coworker in front of each mini monitor: hair cap, head with
-     eyes, and torso, sitting just behind the deskbar. Skin/hair/shirt vary
-     per character via the numbered modifier classes (charVariant of the
-     occupying task, or the desk index for empty desks). */
+  .office-bench-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .office-bench-slot {
+    position: relative; width: 100%; aspect-ratio: 1 / 1.05; min-height: 46px;
+    background: #39415e; border: 2px solid var(--ink);
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .office-bench-slot.is-taken { background: transparent; border: 2px dashed var(--ink); opacity: 0.4; }
+  .office-bench-slot .mini-char { bottom: 2px; transform: scale(0.82); z-index: 2; }
+
+  /* Tiny seated coworker seen from behind: hair cap, head and torso.
+     Skin/hair/shirt vary per character via the numbered modifier classes
+     (charVariant of the occupying task, or the bench slot index). No facial
+     features are drawn here because the character faces the monitor; the
+     same palettes (mini-char-0..4) are shared with the bench. */
   .mini-char {
     --skin: #f2c38b; --hair: #3b2b23; --shirt: #2a9d8f;
     display: block; position: absolute; left: 50%; bottom: 8px; margin-left: -12px;
     width: 24px; height: 34px; z-index: 2;
   }
-  .mini-desk.is-active .mini-char { animation: mini-bob 0.45s steps(2, end) infinite; }
   .mini-hair {
     position: absolute; top: 0; left: 50%; transform: translateX(-50%);
     width: 20px; height: 7px; background: var(--hair); border: 2px solid var(--ink); border-bottom: none; z-index: 3;
@@ -468,6 +728,13 @@ const indexHTML = `<!DOCTYPE html>
   .mini-char-1 .mini-glasses::after {
     content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
     transform: translateX(-50%); background: var(--ink);
+  }
+
+  @media (max-width: 680px) {
+    .office-scene { grid-template-columns: 1fr; }
+    .office-floor { grid-template-columns: repeat(3, 1fr); }
+    .office-bench { border-left: none; border-top: 3px dashed var(--ink); padding-left: 0; padding-top: 14px; margin-top: 14px; }
+    .office-bench-grid { grid-template-columns: repeat(3, 1fr); }
   }
 
   .office { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 24px; margin-top: 26px; align-items: stretch; }
@@ -761,7 +1028,7 @@ const indexHTML = `<!DOCTYPE html>
 <div class="wrap">
 <header class="top">
   <div>
-    <h1><span class="logo-orq">orq</span> Task Office</h1>
+    <h1><span class="logo-orq">orq</span> ERRETE Office</h1>
     <p class="tagline">task orchestrator — one desk, one agent, one tiny coworker per task</p>
   </div>
   <div class="legend" aria-label="Status legend">
@@ -777,19 +1044,67 @@ const indexHTML = `<!DOCTYPE html>
   {{range .Projects}}<a class="chip" href="/?project={{.}}">{{.}}</a>{{end}}
 </nav>
 
+{{define "live"}}
+<div id="live" class="live-region" hx-get="{{.FragmentURL}}" hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML show:none" hx-sync="this:replace">
+<section class="usage" aria-label="Usage summary">
+  <div class="usage-head">
+    <span class="usage-title">usage summary</span>
+    <span class="usage-count">{{.Usage.Tasks}} run{{if ne .Usage.Tasks 1}}s{{end}}</span>
+  </div>
+  {{if .Usage.HasData}}
+  <div class="usage-totals">
+    <div class="usage-stat"><span class="usage-stat-label">total cost</span><span class="usage-stat-value">{{usd .Usage.CostUSD}}</span></div>
+    <div class="usage-stat"><span class="usage-stat-label">input tokens</span><span class="usage-stat-value">{{tokens .Usage.TokensIn}}</span></div>
+    <div class="usage-stat"><span class="usage-stat-label">output tokens</span><span class="usage-stat-value">{{tokens .Usage.TokensOut}}</span></div>
+  </div>
+  <div class="usage-table-wrap">
+    <table class="usage-table">
+      <thead>
+        <tr><th>model</th><th>runs</th><th>in</th><th>out</th><th>cost</th></tr>
+      </thead>
+      <tbody>
+        {{range .Usage.Models}}<tr><td class="usage-model" title="{{.Model}}">{{.Model}}</td><td>{{.Tasks}}</td><td>{{tokens .TokensIn}}</td><td>{{tokens .TokensOut}}</td><td>{{usd .CostUSD}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="usage-empty">No usage yet — run a task to see cost and tokens here.</p>
+  {{end}}
+</section>
+
 <section class="mini-office" aria-label="Office occupancy: {{.RunningCount}} running">
   <div class="mini-office-head">
     <span>office now</span>
     <span class="mini-office-count{{if .RunningCount}} mini-office-count--on{{end}}">{{.RunningCount}} running</span>
   </div>
-  <div class="mini-desks" aria-hidden="true">
-    {{range $i, $desk := .OfficeDesks}}<span class="mini-desk{{if $desk.Active}} is-active{{end}}" data-desk="{{$i}}"{{if $desk.TaskID}} data-task-id="{{$desk.TaskID}}"{{end}}><span class="mini-lamp"></span><span class="mini-screen"></span><span class="mini-char mini-char-{{$desk.Variant}}" data-variant="{{$desk.Variant}}"><span class="mini-hair"></span><span class="mini-head"><span class="mini-eye mini-eye-l"></span><span class="mini-eye mini-eye-r"></span><span class="mini-beard"></span><span class="mini-mustache"></span><span class="mini-glasses"></span></span><span class="mini-torso"></span></span><span class="mini-stand"></span><span class="mini-deskbar"></span></span>{{end}}
+  <div class="office-scene" aria-hidden="true">
+    <div class="office-floor">
+    {{range $i, $desk := .OfficeDesks}}
+      <div class="office-desk">
+        <div class="office-slot{{if $desk.Active}} is-active{{else}} is-idle{{end}}" data-desk="{{$i}}"{{if $desk.TaskID}} data-task-id="{{$desk.TaskID}}"{{end}}>
+          <span class="office-monitor"><span class="office-screen"></span><span class="office-stand"></span></span>
+          {{if $desk.Active}}<span class="mini-char mini-char-{{$desk.Variant}}" data-variant="{{$desk.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+        </div>
+        <div class="office-desk-label">{{if $desk.TaskID}}<b>{{$desk.Project}}</b>running{{else}}available{{end}}</div>
+      </div>
+    {{end}}
+    </div>
+    <div class="office-bench">
+      <h3>available</h3>
+      <div class="office-bench-grid">
+      {{range .BenchSlots}}
+        <div class="office-bench-slot{{if .Taken}} is-taken{{end}}">
+          {{if not .Taken}}<span class="mini-char mini-char-{{.Variant}}" data-variant="{{.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+        </div>
+      {{end}}
+      </div>
+    </div>
   </div>
 </section>
 
 <main class="office">
 {{range .Tasks}}
-<article class="desk-card desk--{{.Status}}">
+<article class="desk-card desk--{{.Status}}" data-task-id="{{.ID}}">
   <div class="scene" aria-hidden="true">
     <span class="poster poster-a"></span>
     <span class="poster poster-b"></span>
@@ -865,9 +1180,37 @@ const indexHTML = `<!DOCTYPE html>
 </div>
 {{end}}
 </main>
-
-<footer>orq task office · refresh to check on your agents</footer>
 </div>
+{{end}}
+
+{{template "live" .}}
+
+<footer>orq ERRETE office · auto-refreshes every 2s</footer>
+</div>
+<script>
+  // Keep open "View full prompt" panels open across the HTMX poll, and avoid
+  // scroll jumps: HTMX only swaps #live (show:none), so the page, header,
+  // filters and scroll position stay untouched.
+  (function () {
+    var openTasks = new Set();
+    document.body.addEventListener("htmx:beforeSwap", function () {
+      openTasks = new Set();
+      document.querySelectorAll("article.desk-card details[open]").forEach(function (d) {
+        var card = d.closest("article[data-task-id]");
+        if (card) openTasks.add(card.getAttribute("data-task-id"));
+      });
+    });
+    document.body.addEventListener("htmx:afterSwap", function () {
+      var live = document.getElementById("live");
+      if (!live) return;
+      live.querySelectorAll("article.desk-card[data-task-id]").forEach(function (card) {
+        if (!openTasks.has(card.getAttribute("data-task-id"))) return;
+        var d = card.querySelector("details.prompt-full");
+        if (d) d.open = true;
+      });
+    });
+  })();
+</script>
 </body>
 </html>
 `

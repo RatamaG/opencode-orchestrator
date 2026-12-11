@@ -34,11 +34,14 @@ type Task struct {
 	RepoPath  string // only used for "code" tasks
 	Prompt    string
 	Status    TaskStatus
-	Result    string // short result note or error summary
-	LogPath   string // path to the full log file, for "code" tasks
-	Model     string // model requested at creation (`--model`); after a run, the model actually used
-	CostNote  string // human-readable cost/tokens for the run, e.g. "$0.001681 · 9,713 in / 182 out tokens"
-	SessionID string // OpenCode session id for the run, when it could be identified
+	Result    string  // short result note or error summary
+	LogPath   string  // path to the full log file, for "code" tasks
+	Model     string  // model requested at creation (`--model`); after a run, the model actually used
+	CostNote  string  // human-readable cost/tokens for the run, e.g. "$0.001681 · 9,713 in / 182 out tokens"
+	CostUSD   float64 // exact run cost in USD, for numeric aggregation
+	TokensIn  int64   // input tokens reported for the run
+	TokensOut int64   // output tokens reported for the run
+	SessionID string  // OpenCode session id for the run, when it could be identified
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -80,6 +83,9 @@ CREATE TABLE IF NOT EXISTS tasks (
 	log_path    TEXT NOT NULL DEFAULT '',
 	model       TEXT NOT NULL DEFAULT '',
 	cost_note   TEXT NOT NULL DEFAULT '',
+	cost_usd    REAL NOT NULL DEFAULT 0,
+	tokens_in   INTEGER NOT NULL DEFAULT 0,
+	tokens_out  INTEGER NOT NULL DEFAULT 0,
 	session_id  TEXT NOT NULL DEFAULT '',
 	created_at  TEXT NOT NULL,
 	updated_at  TEXT NOT NULL
@@ -96,6 +102,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 	for _, col := range []string{
 		`model TEXT NOT NULL DEFAULT ''`,
 		`cost_note TEXT NOT NULL DEFAULT ''`,
+		`cost_usd REAL NOT NULL DEFAULT 0`,
+		`tokens_in INTEGER NOT NULL DEFAULT 0`,
+		`tokens_out INTEGER NOT NULL DEFAULT 0`,
 		`session_id TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN ` + col); err != nil {
@@ -121,9 +130,9 @@ func (s *Store) Add(t Task) (Task, error) {
 	t.UpdatedAt = now
 
 	_, err := s.db.Exec(
-		`INSERT INTO tasks (id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, session_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Project, string(t.Type), t.RepoPath, t.Prompt, string(t.Status), t.Result, t.LogPath, t.Model, t.CostNote, t.SessionID,
+		`INSERT INTO tasks (id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, cost_usd, tokens_in, tokens_out, session_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Project, string(t.Type), t.RepoPath, t.Prompt, string(t.Status), t.Result, t.LogPath, t.Model, t.CostNote, t.CostUSD, t.TokensIn, t.TokensOut, t.SessionID,
 		t.CreatedAt.Format(time.RFC3339), t.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
@@ -134,7 +143,7 @@ func (s *Store) Add(t Task) (Task, error) {
 
 // List returns all tasks, newest first. If project is non-empty, filters to that project.
 func (s *Store) List(project string) ([]Task, error) {
-	query := `SELECT id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, session_id, created_at, updated_at FROM tasks`
+	query := `SELECT id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, cost_usd, tokens_in, tokens_out, session_id, created_at, updated_at FROM tasks`
 	args := []any{}
 	if project != "" {
 		query += ` WHERE project = ?`
@@ -162,7 +171,7 @@ func (s *Store) List(project string) ([]Task, error) {
 // Get returns a single task by ID (or an ID prefix, if it uniquely matches).
 func (s *Store) Get(id string) (Task, error) {
 	row := s.db.QueryRow(
-		`SELECT id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, session_id, created_at, updated_at
+		`SELECT id, project, type, repo_path, prompt, status, result, log_path, model, cost_note, cost_usd, tokens_in, tokens_out, session_id, created_at, updated_at
 		 FROM tasks WHERE id = ? OR id LIKE ? LIMIT 1`,
 		id, id+"%",
 	)
@@ -183,13 +192,14 @@ func (s *Store) UpdateStatus(id string, status TaskStatus, result string, logPat
 }
 
 // UpdateRunInfo is like UpdateStatus, but also records what the run actually
-// used: the resolved model, a human-readable cost/tokens note, and the
-// OpenCode session id. The dispatcher calls it when a run finishes, before
-// the task is shown as done/failed.
-func (s *Store) UpdateRunInfo(id string, status TaskStatus, result string, logPath string, model string, costNote string, sessionID string) error {
+// used: the resolved model, a human-readable cost/tokens note, the raw numeric
+// cost/token figures (for summing in the dashboard), and the OpenCode session
+// id. The dispatcher calls it when a run finishes, before the task is shown as
+// done/failed.
+func (s *Store) UpdateRunInfo(id string, status TaskStatus, result string, logPath string, model string, costNote string, sessionID string, costUSD float64, tokensIn int64, tokensOut int64) error {
 	_, err := s.db.Exec(
-		`UPDATE tasks SET status = ?, result = ?, log_path = ?, model = ?, cost_note = ?, session_id = ?, updated_at = ? WHERE id = ?`,
-		string(status), result, logPath, model, costNote, sessionID, time.Now().UTC().Format(time.RFC3339), id,
+		`UPDATE tasks SET status = ?, result = ?, log_path = ?, model = ?, cost_note = ?, cost_usd = ?, tokens_in = ?, tokens_out = ?, session_id = ?, updated_at = ? WHERE id = ?`,
+		string(status), result, logPath, model, costNote, costUSD, tokensIn, tokensOut, sessionID, time.Now().UTC().Format(time.RFC3339), id,
 	)
 	if err != nil {
 		return fmt.Errorf("update task run info: %w", err)
@@ -204,7 +214,7 @@ type scanner interface {
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var typ, status, created, updated string
-	err := row.Scan(&t.ID, &t.Project, &typ, &t.RepoPath, &t.Prompt, &status, &t.Result, &t.LogPath, &t.Model, &t.CostNote, &t.SessionID, &created, &updated)
+	err := row.Scan(&t.ID, &t.Project, &typ, &t.RepoPath, &t.Prompt, &status, &t.Result, &t.LogPath, &t.Model, &t.CostNote, &t.CostUSD, &t.TokensIn, &t.TokensOut, &t.SessionID, &created, &updated)
 	if err != nil {
 		return Task{}, fmt.Errorf("scan task: %w", err)
 	}

@@ -100,8 +100,8 @@ func Run(ctx context.Context, st *store.Store, t store.Task, logDir string) erro
 	// model parsed from the log's "> build · <model>" lines. Cost/tokens
 	// only come from the per-session export; if that lookup fails the task
 	// simply keeps an empty cost note instead of a guessed number.
-	sessionID, exportedModel, costNote, _ := sessionRunInfo(ctx, t.RepoPath, t.ID)
-	model := exportedModel
+	sessionInfo := sessionRunInfo(ctx, t.RepoPath, t.ID)
+	model := sessionInfo.Model
 	if model == "" {
 		model = t.Model
 	}
@@ -113,7 +113,7 @@ func Run(ctx context.Context, st *store.Store, t store.Task, logDir string) erro
 	// Any model we did record was either requested or actually used; if the
 	// run itself failed before OpenCode printed a model line and none was
 	// requested, modelFromLog returns "" and the field stays empty.
-	fmt.Fprintf(writer, "=== orq run info: model=%q cost=%q session=%q ===\n", model, costNote, sessionID)
+	fmt.Fprintf(writer, "=== orq run info: model=%q cost=%q session=%q ===\n", model, sessionInfo.CostNote, sessionInfo.SessionID)
 	writer.Flush()
 
 	status := store.StatusDone
@@ -122,7 +122,7 @@ func Run(ctx context.Context, st *store.Store, t store.Task, logDir string) erro
 		status = store.StatusFailed
 		result = runErr.Error()
 	}
-	_ = st.UpdateRunInfo(t.ID, status, result, logPath, model, costNote, sessionID)
+	_ = st.UpdateRunInfo(t.ID, status, result, logPath, model, sessionInfo.CostNote, sessionInfo.SessionID, sessionInfo.CostUSD, sessionInfo.TokensIn, sessionInfo.TokensOut)
 
 	if runErr != nil {
 		return fmt.Errorf("opencode run failed: %w", runErr)
@@ -173,13 +173,25 @@ func modelFromLog(data []byte) string {
 	return best
 }
 
+// sessionInfo is the best-effort per-run information extracted after an
+// `opencode run` exits. Numeric fields stay zero when the session export
+// could not be read, so callers always get a safe, summable value.
+type sessionInfo struct {
+	SessionID string
+	Model     string
+	CostNote  string
+	CostUSD   float64
+	TokensIn  int64
+	TokensOut int64
+}
+
 // sessionRunInfo finds the OpenCode session created by a run tagged with
 // title "orq-<taskID>" and returns its session id, the full
-// "provider/model" id from the session export, and a human-readable
-// cost/tokens note built from the export's exact per-session figures.
-// Every step is best-effort: on any failure it returns empty strings, and
-// the caller falls back to the requested/logged model with no cost note.
-func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessionID string, model string, costNote string, ok bool) {
+// "provider/model" id from the session export, and the exact numeric and
+// human-readable cost/tokens figures. Every step is best-effort: on any
+// failure it returns a zero sessionInfo, and the caller falls back to the
+// requested/logged model with no cost note.
+func sessionRunInfo(ctx context.Context, repoPath string, taskID string) sessionInfo {
 	title := "orq-" + taskID
 
 	listCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -189,17 +201,18 @@ func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessio
 	listCmd.Env = envWithPWD(repoPath)
 	out, err := listCmd.Output()
 	if err != nil {
-		return "", "", "", false
+		return sessionInfo{}
 	}
 	var sessions []struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
 	}
 	if err := json.Unmarshal(out, &sessions); err != nil {
-		return "", "", "", false
+		return sessionInfo{}
 	}
 	// Sessions come back newest first; if a task was somehow run twice the
 	// first (newest) match is the latest run, which is what we want.
+	sessionID := ""
 	for _, s := range sessions {
 		if s.Title == title && s.ID != "" {
 			sessionID = s.ID
@@ -207,7 +220,7 @@ func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessio
 		}
 	}
 	if sessionID == "" {
-		return "", "", "", false
+		return sessionInfo{}
 	}
 
 	expCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -217,7 +230,7 @@ func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessio
 	expCmd.Env = envWithPWD(repoPath)
 	expOut, err := expCmd.Output()
 	if err != nil {
-		return sessionID, "", "", false
+		return sessionInfo{SessionID: sessionID}
 	}
 	type modelRef struct {
 		ID         string `json:"id"`
@@ -242,9 +255,10 @@ func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessio
 		} `json:"info"`
 	}
 	if err := json.Unmarshal(expOut, &exp); err != nil {
-		return sessionID, "", "", false
+		return sessionInfo{SessionID: sessionID}
 	}
 
+	model := ""
 	if exp.Info.Model != nil && exp.Info.Model.ID != "" {
 		if exp.Info.Model.ProviderID != "" {
 			model = exp.Info.Model.ProviderID + "/" + exp.Info.Model.ID
@@ -278,8 +292,14 @@ func sessionRunInfo(ctx context.Context, repoPath string, taskID string) (sessio
 			}
 		}
 	}
-	costNote = formatCostNote(exp.Info.Cost, exp.Info.Tokens.Input, exp.Info.Tokens.Output)
-	return sessionID, model, costNote, true
+	return sessionInfo{
+		SessionID: sessionID,
+		Model:     model,
+		CostNote:  formatCostNote(exp.Info.Cost, exp.Info.Tokens.Input, exp.Info.Tokens.Output),
+		CostUSD:   exp.Info.Cost,
+		TokensIn:  exp.Info.Tokens.Input,
+		TokensOut: exp.Info.Tokens.Output,
+	}
 }
 
 // formatCostNote renders exact per-session figures compactly, e.g.

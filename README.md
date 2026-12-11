@@ -145,6 +145,34 @@ environment variable, not just the process cwd. The dispatcher pins both
 `PWD` and `cmd.Dir` to the task's repo, so a run launched from the
 orchestrator's own directory does not create files in the wrong place.
 
+## Dashboard usage summary
+
+Above the **OFFICE NOW** scene, the dashboard shows a **usage summary** card in
+the same pixel-art console style. It aggregates every finished run (tasks with
+a recorded `CostNote`) and shows:
+
+- the global totals: cost in USD, input tokens, and output tokens;
+- a per-model breakdown with runs, input/output tokens, and cost, sorted by
+  cost (ties by total tokens, then model name);
+- a simple `No usage yet` state when nothing has run.
+
+These figures come from structured numeric columns on each task
+(`cost_usd`, `tokens_in`, `tokens_out`) written by the dispatcher at the end of
+a run, not from parsing the human-readable cost note. Runs recorded before
+those columns existed only have the text note, so they are not included in the
+numeric summary; new runs are.
+
+## Dashboard auto-refresh
+
+The dynamic part of the dashboard (usage summary, the **OFFICE NOW** office, and
+the task-card grid) is polled with [HTMX](https://htmx.org)
+(`htmx.org@2.0.4`, loaded from unpkg) every 2 seconds and swapped in place, so
+running → done/failed changes appear without a manual reload. Only that block is
+replaced: the header, project filters, page scroll, and open "View full prompt"
+panels stay put (the panels are restored after each swap), so updates are
+smooth rather than a full-page flicker. Polling pauses while the browser tab is
+hidden.
+
 ## Dashboard prompt truncation
 
 Task cards show at most ~140 characters of the prompt (cut at a word boundary,
@@ -228,8 +256,9 @@ Included (MVP):
   in the task's repo, captures stdout/stderr to `logs/<id>.log`, updates
   status from the exit code, and records the model used plus per-session
   cost/tokens.
-- Dashboard (`cmd/server`) — pixel-art office with one desk per task; long
-  prompts truncated with a collapsed full-text `<details>`; model and cost
+- Dashboard (`cmd/server`) — pixel-art office with one desk per task; a global
+  usage summary card above the office scene (total and per-model cost/tokens);
+  long prompts truncated with a collapsed full-text `<details>`; model and cost
   shown on cards that have run; a form to add a task, a **Run** button per
   queued code task, manual **Mark done** / **Mark failed** buttons, and a log
   viewer link.
