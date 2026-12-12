@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"orq/internal/assets"
 	"orq/internal/dispatcher"
 	"orq/internal/store"
 )
@@ -47,6 +48,7 @@ var tmpl = template.Must(template.New("index").Funcs(template.FuncMap{
 	"durationLabel":   durationLabel,
 	"charVariant":     charVariant,
 	"charVariantName": charVariantName,
+	"charVariantFile": charVariantFile,
 	"usd":             formatUSD,
 	"tokens":          formatTokens,
 }).Parse(indexHTML))
@@ -223,8 +225,8 @@ func charVariant(id string) int {
 }
 
 // charVariantName returns the roster name for a character variant, used for
-// hover tooltips so each hand-drawn character is identifiable. Out-of-range
-// values fall back to an empty string.
+// hover tooltips so each sprite is identifiable. Out-of-range values fall
+// back to an empty string.
 func charVariantName(v int) string {
 	switch v {
 	case 0:
@@ -241,6 +243,14 @@ func charVariantName(v int) string {
 		return "Deoxys"
 	}
 	return ""
+}
+
+// charVariantFile returns the embedded sprite filename (without the .gif
+// suffix) for a character variant, e.g. "charizard". It is the lowercase
+// roster name, so the sprite order always matches charVariantName. Out-of-
+// range values fall back to an empty string.
+func charVariantFile(v int) string {
+	return strings.ToLower(charVariantName(v))
 }
 
 // preferredDesk returns the desk (0-4) a running task asks for, derived
@@ -352,6 +362,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleIndex(st))
 	mux.HandleFunc("GET /fragment", handleFragment(st))
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets.Pokemon)))
 	mux.HandleFunc("POST /tasks/{id}/run", handleRun(st))
 	mux.HandleFunc("POST /tasks/{id}/done", handleSetStatus(st, store.StatusDone))
 	mux.HandleFunc("POST /tasks/{id}/fail", handleSetStatus(st, store.StatusFailed))
@@ -696,8 +707,8 @@ const indexHTML = `<!DOCTYPE html>
      Skin/hair/shirt vary per Pokémon via the numbered modifier classes
      (charVariant of the occupying task, or the bench slot index). No facial
      features are drawn here because the character faces the monitor. The
-     same palettes (mini-char-0..5) are shared with the large card character,
-     and the six bench slots map to these same six indices 1:1. */
+     six bench slots and the large card sprite map to these same six
+     indices 1:1. */
   .mini-char {
     --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c;
     display: block; position: absolute; left: 50%; bottom: 8px; margin-left: -12px;
@@ -817,158 +828,13 @@ const indexHTML = `<!DOCTYPE html>
   .poster-a { left: 14px; background: #ffd23f; }
   .poster-b { right: 14px; background: #ef476f; }
 
-  .char { --skin: #f2c38b; --hair: #3b2b23; position: absolute; left: 35%; bottom: 24px; width: 64px; height: 120px; transform: translateX(-50%); z-index: 2; }
-  .char-bob { position: relative; width: 64px; height: 120px; }
-  /* Per-task roster variants (same six palettes and fixed order as
-     .mini-char-0..5, set from charVariant(task ID) in the template):
-     0 Charizard, 1 Zapdos, 2 Jolteon, 3 Mewtwo, 4 Suicune, 5 Deoxys.
-     Each variant sets skin/hair/body colors and repurposes the beard,
-     mustache and glasses spans as small Pokémon-appropriate accents. */
-  .char-variant-0 { --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c; }
-  .char-variant-1 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
-  .char-variant-2 { --skin: #f5cf45; --hair: #d9a520; --shirt: #e8bc2d; }
-  .char-variant-3 { --skin: #c9b8df; --hair: #6a5a8b; --shirt: #b3a2cd; }
-  .char-variant-4 { --skin: #cfe9f5; --hair: #7fc4e6; --shirt: #e7f4fb; }
-  .char-variant-5 { --skin: #8b74c9; --hair: #392a5c; --shirt: #6f57a8; }
-  .beard, .mustache, .glasses { display: none; position: absolute; z-index: 4; }
-
-  /* Charizard: orange body and cream muzzle, small horns and a flame tail. */
-  .char-variant-0 .hair::before,
-  .char-variant-0 .hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 7px; height: 9px;
-    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
-  }
-  .char-variant-0 .hair::before { left: 5px; transform: skewX(-12deg); }
-  .char-variant-0 .hair::after { right: 5px; transform: skewX(12deg); }
-  .char-variant-0 .beard {
-    display: block; left: 2px; right: 2px; bottom: -2px; height: 16px;
-    background: #f6d7a8; border: 3px solid var(--ink); border-top: none; z-index: 4;
-  }
-  .char-variant-0 .mouth { z-index: 5; bottom: 4px; width: 10px; height: 3px; }
-  .char-variant-0 .cheek { display: none; }
-  .char-variant-0 .torso::after {
-    left: 10px; right: 10px; bottom: 0; height: 22px;
-    background: #f6d7a8; border-top: 3px solid var(--ink);
-  }
-  .char-variant-0 .leg-r::after {
-    content: ""; position: absolute; right: -16px; bottom: 0; width: 10px; height: 12px;
-    background: var(--amber); border: 3px solid var(--ink);
-    box-shadow: 7px -7px 0 1px var(--ink), 7px -7px 0 0 var(--red);
-  }
-
-  /* Zapdos: yellow body, black head cap and a jagged lightning crest,
-     with a small beak instead of the old mustache. */
-  .char-variant-1 .hair::before,
-  .char-variant-1 .hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 9px; height: 14px;
-    background: var(--skin); border: 3px solid var(--ink); border-bottom: none;
-  }
-  .char-variant-1 .hair::before { left: 0; transform: skewX(-18deg); }
-  .char-variant-1 .hair::after { right: 0; transform: skewX(18deg); }
-  .char-variant-1 .mustache {
-    display: block; top: 23px; left: 50%; transform: translateX(-50%);
-    width: 14px; height: 8px; background: #f0a72a; border: 2px solid var(--ink); z-index: 5;
-  }
-  .char-variant-1 .mustache::after {
-    content: ""; position: absolute; left: 3px; right: 3px; bottom: 1px; height: 2px;
-    background: var(--ink);
-  }
-  .char-variant-1 .mouth { display: none; }
-  .char-variant-1 .cheek { display: none; }
-  .char-variant-1 .torso::after {
-    left: 4px; right: 4px; bottom: 4px; height: 7px; background: var(--hair);
-  }
-
-  /* Jolteon: golden spiky hair silhouette and red cheek pouches. */
-  .char-variant-2 .hair { height: 8px; }
-  .char-variant-2 .hair::before,
-  .char-variant-2 .hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 10px; height: 18px;
-    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
-  }
-  .char-variant-2 .hair::before {
-    left: 2px; transform: skewX(-20deg);
-    box-shadow: 13px -3px 0 -1px var(--hair), 13px -3px 0 2px var(--ink);
-  }
-  .char-variant-2 .hair::after { right: 2px; transform: skewX(20deg); }
-  .char-variant-2 .mustache {
-    display: block; top: 24px; left: 50%; transform: translateX(-50%);
-    width: 6px; height: 5px; background: var(--ink);
-  }
-  .char-variant-2 .cheek { width: 9px; height: 7px; background: var(--red); }
-
-  /* Mewtwo: lavender body, small ear nubs and a stepped purple tail. */
-  .char-variant-3 .hair { width: 44px; height: 12px; }
-  .char-variant-3 .hair::before,
-  .char-variant-3 .hair::after {
-    content: ""; position: absolute; top: -6px; width: 8px; height: 9px;
-    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
-  }
-  .char-variant-3 .hair::before { left: 3px; transform: skewX(12deg); }
-  .char-variant-3 .hair::after { right: 3px; transform: skewX(-12deg); }
-  .char-variant-3 .cheek { display: none; }
-  .char-variant-3 .mouth { width: 8px; height: 2px; bottom: 8px; }
-  .char-variant-3 .eye { width: 5px; height: 6px; top: 17px; }
-  .char-variant-3 .leg-r::after {
-    content: ""; position: absolute; right: -18px; bottom: 14px; width: 18px; height: 6px;
-    background: var(--hair); border: 3px solid var(--ink);
-    box-shadow: 12px -8px 0 -2px var(--hair), 12px -8px 0 1px var(--ink);
-  }
-
-  /* Suicune: pale blue body, mane-like crest and a purple forehead crystal. */
-  .char-variant-4 .hair { width: 50px; height: 12px; }
-  .char-variant-4 .hair::before,
-  .char-variant-4 .hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 14px; height: 10px;
-    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
-    border-radius: 8px 8px 0 0;
-  }
-  .char-variant-4 .hair::before { left: -2px; }
-  .char-variant-4 .hair::after { right: -2px; }
-  .char-variant-4 .mustache {
-    display: block; top: 4px; left: 50%; width: 9px; height: 9px;
-    background: #b9a7e0; border: 3px solid var(--ink);
-    transform: translateX(-50%) rotate(45deg); z-index: 5;
-  }
-  .char-variant-4 .cheek { display: none; }
-  .char-variant-4 .mouth { width: 8px; height: 3px; bottom: 7px; }
-  .char-variant-4 .torso::after {
-    left: 14px; right: 14px; bottom: 0; height: 10px;
-    background: #b9a7e0; border-top: 3px solid var(--ink);
-  }
-
-  /* Deoxys: purple body, dark angular head spikes and a red chest core. */
-  .char-variant-5 .hair::before,
-  .char-variant-5 .hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 9px; height: 9px;
-    background: var(--hair); border: 3px solid var(--ink);
-    transform: rotate(45deg);
-  }
-  .char-variant-5 .hair::before { left: 4px; }
-  .char-variant-5 .hair::after { right: 4px; }
-  .char-variant-5 .cheek, .char-variant-5 .mouth { display: none; }
-  .char-variant-5 .torso::after {
-    left: 50%; right: auto; top: 8px; bottom: auto; width: 12px; height: 12px;
-    background: var(--red); border: 3px solid var(--ink);
-    transform: translateX(-50%) rotate(45deg);
-  }
-  .hair { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 42px; height: 14px; background: var(--hair, #3b2b23); border: 3px solid var(--ink); border-bottom: none; z-index: 3; }
-  .head { position: absolute; top: 9px; left: 50%; transform: translateX(-50%); width: 42px; height: 38px; background: var(--skin, #f2c38b); border: 4px solid var(--ink); z-index: 2; }
-  .eye { position: absolute; top: 15px; width: 6px; height: 8px; background: var(--ink); }
-  .eye-l { left: 10px; } .eye-r { right: 10px; }
-  .xeyes { display: none; position: absolute; top: 10px; left: 0; right: 0; text-align: center; font-family: "Press Start 2P", monospace; font-size: 11px; letter-spacing: 7px; color: var(--ink); }
-  .cheek { position: absolute; top: 23px; width: 8px; height: 4px; background: #e88ca0; }
-  .cheek-l { left: 4px; } .cheek-r { right: 4px; }
-  .mouth { position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); width: 12px; height: 4px; background: var(--ink); }
-  .torso { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); width: 48px; height: 42px; background: var(--shirt); border: 4px solid var(--ink); z-index: 1; }
-  .torso::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 7px; height: 5px; background: rgba(20, 23, 38, 0.22); }
-  .collar { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 18px; height: 8px; background: var(--paper); border-bottom: 3px solid var(--ink); }
-  .arm { position: absolute; top: 3px; width: 13px; height: 31px; background: var(--shirt); border: 3px solid var(--ink); transform-origin: 50% 4px; z-index: 2; }
-  .arm::after { content: ""; position: absolute; bottom: -9px; left: -2px; width: 11px; height: 9px; background: var(--skin, #f2c38b); border: 3px solid var(--ink); }
-  .arm-l { left: -14px; transform: rotate(12deg); }
-  .arm-r { right: -14px; transform: rotate(-12deg); }
-  .leg { position: absolute; top: 88px; width: 15px; height: 28px; background: #2b3350; border: 3px solid var(--ink); }
-  .leg-l { left: 12px; } .leg-r { right: 12px; }
+  /* The large character on each task card is a real animated pixel-art
+     sprite (generation-V style GIF) embedded in the binary, picked from
+     charVariant(task ID) in the template. The container only positions it
+     and carries the status overlays (.zzz, .tear, .speech); the sprite keeps
+     the old bob/celebrate/sleep animations via the .desk--* rules below. */
+  .char { position: absolute; left: 35%; bottom: 24px; width: 92px; height: 92px; transform: translateX(-50%); z-index: 2; }
+  .char-sprite { display: block; width: 92px; height: 92px; object-fit: contain; image-rendering: pixelated; }
 
   .speech {
     position: absolute; top: -13px; right: -36px; z-index: 5;
@@ -983,28 +849,13 @@ const indexHTML = `<!DOCTYPE html>
   .desk--done .speech { background: var(--gb-light); }
   .desk--failed .speech { background: #ffb3c1; }
 
-  .desk--queued .char-bob { transform: translateY(3px) rotate(-2deg); }
-  .desk--queued .eye { width: 9px; height: 3px; top: 19px; }
-  .desk--queued .mouth { width: 10px; height: 3px; }
+  .desk--queued .char-sprite { transform: translateY(3px) rotate(-2deg); opacity: 0.85; }
 
-  .desk--running .char-bob { animation: bob 0.45s steps(2, end) infinite; }
-  .desk--running .arm-l { animation: type-l 0.18s steps(1, end) infinite alternate; }
-  .desk--running .arm-r { animation: type-r 0.18s steps(1, end) infinite alternate; }
-  .desk--running .mouth { width: 8px; height: 6px; }
-  .desk--running .eye { height: 9px; }
+  .desk--running .char-sprite { animation: bob 0.45s steps(2, end) infinite; }
 
-  .desk--done .char-bob { animation: celebrate 0.9s steps(2, end) infinite; }
-  .desk--done .arm-l { transform: rotate(138deg); }
-  .desk--done .arm-r { transform: rotate(-138deg); }
-  .desk--done .eye { width: 10px; height: 6px; top: 14px; background: transparent; border-top: 4px solid var(--ink); border-radius: 10px 10px 0 0; }
-  .desk--done .mouth { width: 16px; height: 9px; bottom: 4px; background: transparent; border-bottom: 4px solid var(--ink); border-radius: 0 0 12px 12px; }
+  .desk--done .char-sprite { animation: celebrate 0.9s steps(2, end) infinite; }
 
-  .desk--failed .char-bob { transform: translateY(8px) rotate(-5deg); }
-  .desk--failed .eye, .desk--failed .cheek { display: none; }
-  .desk--failed .xeyes { display: block; }
-  .desk--failed .mouth { width: 14px; height: 8px; bottom: 3px; background: transparent; border-top: 4px solid var(--ink); border-radius: 12px 12px 0 0; }
-  .desk--failed .arm-l { transform: rotate(4deg); }
-  .desk--failed .arm-r { transform: rotate(-4deg); }
+  .desk--failed .char-sprite { transform: translateY(8px) rotate(-5deg); filter: saturate(0.55) brightness(0.9); }
 
   .zzz { position: absolute; top: -8px; left: -26px; z-index: 5; font-family: "Press Start 2P", monospace; color: var(--paper); text-shadow: 2px 2px 0 var(--shadow); }
   .zzz b { position: absolute; font-weight: normal; animation: zzz-rise 2.4s ease-in-out infinite; opacity: 1; }
@@ -1135,14 +986,6 @@ const indexHTML = `<!DOCTYPE html>
     55% { transform: translateY(0); }
     75% { transform: translateY(-9px); }
   }
-  @keyframes type-l {
-    from { transform: rotate(-32deg) translateY(0); }
-    to { transform: rotate(-32deg) translateY(-5px); }
-  }
-  @keyframes type-r {
-    from { transform: rotate(32deg) translateY(-5px); }
-    to { transform: rotate(32deg) translateY(0); }
-  }
   @keyframes zzz-rise {
     0% { transform: translateY(4px); opacity: 0; }
     25% { opacity: 1; }
@@ -1257,20 +1100,10 @@ const indexHTML = `<!DOCTYPE html>
     <span class="poster poster-b"></span>
     {{if eq .Status "done"}}<span class="confetti"><i></i><i></i><i></i><i></i><i></i><i></i></span>{{end}}
     {{$v := charVariant .ID}}
-    <div class="char char-variant-{{$v}}" data-variant="{{$v}}" data-task-id="{{.ID}}" title="{{charVariantName $v}}">
+    {{$file := charVariantFile $v}}
+    <div class="char" data-variant="{{$v}}" data-task-id="{{.ID}}">
       {{if eq .Status "queued"}}<span class="zzz"><b>Z</b><b>z</b><b>z</b></span>{{end}}
-      <div class="char-bob">
-        <span class="hair"></span>
-        <span class="head">
-          <span class="eye eye-l"></span><span class="eye eye-r"></span>
-          <span class="xeyes">× ×</span>
-          <span class="cheek cheek-l"></span><span class="cheek cheek-r"></span>
-          <span class="beard"></span><span class="mustache"></span><span class="glasses"></span>
-          <span class="mouth"></span>
-        </span>
-        <span class="torso"><span class="collar"></span><span class="arm arm-l"></span><span class="arm arm-r"></span></span>
-        <span class="leg leg-l"></span><span class="leg leg-r"></span>
-      </div>
+      <img class="char-sprite" src="/assets/pokemon/{{$file}}.gif" alt="{{charVariantName $v}}" title="{{charVariantName $v}}" width="92" height="92">
       {{if eq .Status "failed"}}<span class="tear"></span>{{end}}
       <span class="speech">{{if eq .Status "queued"}}Zz{{else if eq .Status "running"}}&lt;/&gt;{{else if eq .Status "done"}}✓{{else if eq .Status "failed"}}✕{{else}}{{.Status}}{{end}}</span>
     </div>
