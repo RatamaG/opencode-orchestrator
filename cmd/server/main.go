@@ -46,6 +46,7 @@ var tmpl = template.Must(template.New("index").Funcs(template.FuncMap{
 	"promptTruncated": promptTruncated,
 	"durationLabel":   durationLabel,
 	"charVariant":     charVariant,
+	"charVariantName": charVariantName,
 	"usd":             formatUSD,
 	"tokens":          formatTokens,
 }).Parse(indexHTML))
@@ -205,21 +206,41 @@ type benchSlot struct {
 	Taken   bool
 }
 
-// charVariant returns the deterministic character variant (0-4) for a task:
-// FNV-1a (32-bit) over the task ID bytes, modulo 5, matching the five
-// character palettes (on the large card character, variant 0 has a beard,
-// variant 1 wears glasses, and variant 2 has a mustache; the mini character
-// at the desk is seen from behind and draws no facial features). The same
-// index drives the large character on the task's own card and the mini
-// character at the desk the task occupies while running, so a task always
-// renders as the same person in both places. No state is stored.
+// charVariant returns the deterministic character variant (0-5) for a task:
+// FNV-1a (32-bit) over the task ID bytes, modulo 6, matching the six FireRed
+// favorites used as the team roster: 0 Charizard, 1 Zapdos, 2 Jolteon,
+// 3 Mewtwo, 4 Suicune, 5 Deoxys. The same index drives the large character
+// on the task's own card, the mini character at the desk the task occupies
+// while running, and the fixed bench slot, so a task always renders as the
+// same Pokémon in every place. No state is stored.
 func charVariant(id string) int {
 	h := uint32(2166136261)
 	for i := 0; i < len(id); i++ {
 		h ^= uint32(id[i])
 		h *= 16777619
 	}
-	return int(h % 5)
+	return int(h % 6)
+}
+
+// charVariantName returns the roster name for a character variant, used for
+// hover tooltips so each hand-drawn character is identifiable. Out-of-range
+// values fall back to an empty string.
+func charVariantName(v int) string {
+	switch v {
+	case 0:
+		return "Charizard"
+	case 1:
+		return "Zapdos"
+	case 2:
+		return "Jolteon"
+	case 3:
+		return "Mewtwo"
+	case 4:
+		return "Suicune"
+	case 5:
+		return "Deoxys"
+	}
+	return ""
 }
 
 // preferredDesk returns the desk (0-4) a running task asks for, derived
@@ -269,14 +290,13 @@ func officeDesks(tasks []store.Task) []officeDesk {
 	return desks
 }
 
-// officeBench computes the six fixed "available" slots beside the desks. A
-// variant is busy when some desk is occupied (running) by a task that
-// hashes to it via charVariant; a busy variant's bench slot renders empty
-// instead of drawing the character, so the bench visibly empties as work
-// gets picked up. With five character variants and six slots, slot 5 reuses
-// variant 0's palette.
+// officeBench computes the six fixed "available" slots beside the desks, one
+// per roster Pokémon. A variant is busy when some desk is occupied (running)
+// by a task that hashes to it via charVariant; a busy variant's bench slot
+// renders empty instead of drawing the character, so the bench visibly
+// empties as work gets picked up. The six slots map 1:1 to variants 0-5.
 func officeBench(desks []officeDesk) []benchSlot {
-	var busy [5]bool
+	var busy [6]bool
 	for _, d := range desks {
 		if d.Active {
 			busy[d.Variant] = true
@@ -284,8 +304,7 @@ func officeBench(desks []officeDesk) []benchSlot {
 	}
 	slots := make([]benchSlot, 6)
 	for i := range slots {
-		v := i % 5
-		slots[i] = benchSlot{Variant: v, Taken: busy[v]}
+		slots[i] = benchSlot{Variant: i, Taken: busy[i]}
 	}
 	return slots
 }
@@ -628,12 +647,12 @@ const indexHTML = `<!DOCTYPE html>
 
   /* OFFICE NOW: a compact scene using the same pixel style as the task
      cards below (Game Boy palette, hard pixel borders, "Press Start 2P").
-     Five desk slots show a monitor and, when occupied, the mini coworker
-     seen from behind (same mini-char-N palette as the task's own card via
-     charVariant). A fixed six-slot "available" bench sits beside the desks:
-     a slot renders its character when that variant is idle, and an empty
-     dashed outline when it is occupying a desk. No walls, furniture or
-     decor — just the desks and the bench. */
+     Five desk slots show a monitor and, when occupied, the mini roster
+     Pokémon seen from behind (same mini-char-N palette as the task's own
+     card via charVariant). A fixed six-slot "available" bench sits beside
+     the desks, one slot per Pokémon: a slot renders its character when that
+     variant is idle, and an empty dashed outline when it is occupying a
+     desk. No walls, furniture or decor — just the desks and the bench. */
   .office-scene {
     display: grid; grid-template-columns: 1fr 170px; gap: 18px;
     max-width: 880px; margin: 0 auto;
@@ -673,13 +692,14 @@ const indexHTML = `<!DOCTYPE html>
   .office-bench-slot.is-taken { background: transparent; border: 2px dashed var(--ink); opacity: 0.4; }
   .office-bench-slot .mini-char { bottom: 2px; transform: scale(0.82); z-index: 2; }
 
-  /* Tiny seated coworker seen from behind: hair cap, head and torso.
-     Skin/hair/shirt vary per character via the numbered modifier classes
+  /* Tiny seated roster Pokémon seen from behind: head/hair and torso.
+     Skin/hair/shirt vary per Pokémon via the numbered modifier classes
      (charVariant of the occupying task, or the bench slot index). No facial
-     features are drawn here because the character faces the monitor; the
-     same palettes (mini-char-0..4) are shared with the bench. */
+     features are drawn here because the character faces the monitor. The
+     same palettes (mini-char-0..5) are shared with the large card character,
+     and the six bench slots map to these same six indices 1:1. */
   .mini-char {
-    --skin: #f2c38b; --hair: #3b2b23; --shirt: #2a9d8f;
+    --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c;
     display: block; position: absolute; left: 50%; bottom: 8px; margin-left: -12px;
     width: 24px; height: 34px; z-index: 2;
   }
@@ -703,32 +723,60 @@ const indexHTML = `<!DOCTYPE html>
   }
   .mini-torso::before { left: -8px; transform: rotate(14deg); }
   .mini-torso::after { right: -8px; transform: rotate(-14deg); }
-  .mini-char-0 { --skin: #f2c38b; --hair: #3b2b23; --shirt: #2a9d8f; }
-  .mini-char-1 { --skin: #6f3f1d; --hair: #14100d; --shirt: #e9c46a; }
-  .mini-char-2 { --skin: #ffd9b3; --hair: #b85c28; --shirt: #8e6cc8; }
-  .mini-char-3 { --skin: #b07d4f; --hair: #1d1712; --shirt: #e76f51; }
-  .mini-char-4 { --skin: #dcae7a; --hair: #2b2119; --shirt: #4361ee; }
-  /* Facial accessories for specific variants: variant 0 (light skin) has a
-     beard, variant 2 (light skin) has a mustache, and variant 1 (darkest
-     skin) wears glasses. Skin, hair and shirt colors stay as defined above. */
-  .mini-beard, .mini-mustache, .mini-glasses { display: none; position: absolute; z-index: 4; }
-  .mini-char-0 .mini-beard {
-    display: block; left: 50%; bottom: 1px; transform: translateX(-50%);
-    width: 14px; height: 5px; background: var(--hair); border: 1px solid var(--ink);
-    border-radius: 0 0 4px 4px;
+  /* Roster palettes, in the fixed order used by charVariant:
+     0 Charizard, 1 Zapdos, 2 Jolteon, 3 Mewtwo, 4 Suicune, 5 Deoxys.
+     Each variant also adds one small silhouette cue on the hair. */
+  .mini-char-0 { --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c; }
+  .mini-char-1 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
+  .mini-char-2 { --skin: #f5cf45; --hair: #d9a520; --shirt: #e8bc2d; }
+  .mini-char-3 { --skin: #c9b8df; --hair: #6a5a8b; --shirt: #b3a2cd; }
+  .mini-char-4 { --skin: #cfe9f5; --hair: #7fc4e6; --shirt: #e7f4fb; }
+  .mini-char-5 { --skin: #8b74c9; --hair: #392a5c; --shirt: #6f57a8; }
+  .mini-char-0 .mini-hair::before,
+  .mini-char-0 .mini-hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 5px; height: 5px;
+    background: #f6d7a8; border: 2px solid var(--ink); border-bottom: none;
   }
-  .mini-char-2 .mini-mustache {
-    display: block; top: 10px; left: 50%; transform: translateX(-50%);
-    width: 9px; height: 2px; background: var(--ink); border-radius: 2px;
+  .mini-char-0 .mini-hair::before { left: 2px; }
+  .mini-char-0 .mini-hair::after { right: 2px; }
+  .mini-char-1 .mini-hair::before {
+    content: ""; position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%);
+    width: 7px; height: 10px; background: var(--skin); border: 2px solid var(--ink); border-bottom: none;
+    box-shadow: -7px 3px 0 -1px var(--skin), -7px 3px 0 1px var(--ink), 7px 3px 0 -1px var(--skin), 7px 3px 0 1px var(--ink);
   }
-  .mini-char-1 .mini-glasses {
-    display: block; top: 4px; left: 2px; right: 2px; height: 7px;
-    border: 2px solid var(--ink); border-radius: 2px; background: rgba(255, 246, 216, 0.16);
+  .mini-char-2 .mini-hair::before,
+  .mini-char-2 .mini-hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 6px; height: 10px;
+    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
   }
-  .mini-char-1 .mini-glasses::after {
-    content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
-    transform: translateX(-50%); background: var(--ink);
+  .mini-char-2 .mini-hair::before { left: 1px; transform: skewX(-16deg); box-shadow: 7px -2px 0 -1px var(--hair), 7px -2px 0 1px var(--ink); }
+  .mini-char-2 .mini-hair::after { right: 1px; transform: skewX(16deg); }
+  .mini-char-3 .mini-hair { width: 18px; }
+  .mini-char-3 .mini-hair::before,
+  .mini-char-3 .mini-hair::after {
+    content: ""; position: absolute; top: -5px; width: 5px; height: 6px;
+    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
   }
+  .mini-char-3 .mini-hair::before { left: 1px; transform: skewX(10deg); }
+  .mini-char-3 .mini-hair::after { right: 1px; transform: skewX(-10deg); }
+  .mini-char-4 .mini-hair { width: 24px; }
+  .mini-char-4 .mini-hair::before,
+  .mini-char-4 .mini-hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 9px; height: 7px;
+    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
+    border-radius: 5px 5px 0 0;
+  }
+  .mini-char-4 .mini-hair::before { left: -2px; }
+  .mini-char-4 .mini-hair::after { right: -2px; }
+  .mini-char-5 .mini-hair { width: 18px; }
+  .mini-char-5 .mini-hair::before,
+  .mini-char-5 .mini-hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 6px; height: 6px;
+    background: var(--hair); border: 2px solid var(--ink);
+    transform: rotate(45deg);
+  }
+  .mini-char-5 .mini-hair::before { left: 1px; }
+  .mini-char-5 .mini-hair::after { right: 1px; }
 
   @media (max-width: 680px) {
     .office-scene { grid-template-columns: 1fr; }
@@ -771,39 +819,138 @@ const indexHTML = `<!DOCTYPE html>
 
   .char { --skin: #f2c38b; --hair: #3b2b23; position: absolute; left: 35%; bottom: 24px; width: 64px; height: 120px; transform: translateX(-50%); z-index: 2; }
   .char-bob { position: relative; width: 64px; height: 120px; }
-  /* Per-task character variants (same skin/hair palettes as .mini-char-0..4,
-     set from charVariant(task ID) in the template). Facial accessories are
-     added below without changing any skin, hair or shirt color. */
-  .char-variant-0 { --skin: #f2c38b; --hair: #3b2b23; }
-  .char-variant-1 { --skin: #6f3f1d; --hair: #14100d; }
-  .char-variant-2 { --skin: #ffd9b3; --hair: #b85c28; }
-  .char-variant-3 { --skin: #b07d4f; --hair: #1d1712; }
-  .char-variant-4 { --skin: #dcae7a; --hair: #2b2119; }
+  /* Per-task roster variants (same six palettes and fixed order as
+     .mini-char-0..5, set from charVariant(task ID) in the template):
+     0 Charizard, 1 Zapdos, 2 Jolteon, 3 Mewtwo, 4 Suicune, 5 Deoxys.
+     Each variant sets skin/hair/body colors and repurposes the beard,
+     mustache and glasses spans as small Pokémon-appropriate accents. */
+  .char-variant-0 { --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c; }
+  .char-variant-1 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
+  .char-variant-2 { --skin: #f5cf45; --hair: #d9a520; --shirt: #e8bc2d; }
+  .char-variant-3 { --skin: #c9b8df; --hair: #6a5a8b; --shirt: #b3a2cd; }
+  .char-variant-4 { --skin: #cfe9f5; --hair: #7fc4e6; --shirt: #e7f4fb; }
+  .char-variant-5 { --skin: #8b74c9; --hair: #392a5c; --shirt: #6f57a8; }
   .beard, .mustache, .glasses { display: none; position: absolute; z-index: 4; }
+
+  /* Charizard: orange body and cream muzzle, small horns and a flame tail. */
+  .char-variant-0 .hair::before,
+  .char-variant-0 .hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 7px; height: 9px;
+    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
+  }
+  .char-variant-0 .hair::before { left: 5px; transform: skewX(-12deg); }
+  .char-variant-0 .hair::after { right: 5px; transform: skewX(12deg); }
   .char-variant-0 .beard {
-    display: block; left: 3px; right: 3px; bottom: 1px; height: 15px;
+    display: block; left: 2px; right: 2px; bottom: -2px; height: 16px;
+    background: #f6d7a8; border: 3px solid var(--ink); border-top: none; z-index: 4;
   }
-  .char-variant-0 .beard::before {
-    content: ""; position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
-    width: 26px; height: 5px; background: var(--hair); border: 2px solid var(--ink);
-    border-radius: 0 0 9px 9px;
+  .char-variant-0 .mouth { z-index: 5; bottom: 4px; width: 10px; height: 3px; }
+  .char-variant-0 .cheek { display: none; }
+  .char-variant-0 .torso::after {
+    left: 10px; right: 10px; bottom: 0; height: 22px;
+    background: #f6d7a8; border-top: 3px solid var(--ink);
   }
-  .char-variant-0 .beard::after {
-    content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: 4px;
-    border-left: 5px solid var(--hair); border-right: 5px solid var(--hair);
-    border-radius: 0 0 9px 9px;
+  .char-variant-0 .leg-r::after {
+    content: ""; position: absolute; right: -16px; bottom: 0; width: 10px; height: 12px;
+    background: var(--amber); border: 3px solid var(--ink);
+    box-shadow: 7px -7px 0 1px var(--ink), 7px -7px 0 0 var(--red);
   }
+
+  /* Zapdos: yellow body, black head cap and a jagged lightning crest,
+     with a small beak instead of the old mustache. */
+  .char-variant-1 .hair::before,
+  .char-variant-1 .hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 9px; height: 14px;
+    background: var(--skin); border: 3px solid var(--ink); border-bottom: none;
+  }
+  .char-variant-1 .hair::before { left: 0; transform: skewX(-18deg); }
+  .char-variant-1 .hair::after { right: 0; transform: skewX(18deg); }
+  .char-variant-1 .mustache {
+    display: block; top: 23px; left: 50%; transform: translateX(-50%);
+    width: 14px; height: 8px; background: #f0a72a; border: 2px solid var(--ink); z-index: 5;
+  }
+  .char-variant-1 .mustache::after {
+    content: ""; position: absolute; left: 3px; right: 3px; bottom: 1px; height: 2px;
+    background: var(--ink);
+  }
+  .char-variant-1 .mouth { display: none; }
+  .char-variant-1 .cheek { display: none; }
+  .char-variant-1 .torso::after {
+    left: 4px; right: 4px; bottom: 4px; height: 7px; background: var(--hair);
+  }
+
+  /* Jolteon: golden spiky hair silhouette and red cheek pouches. */
+  .char-variant-2 .hair { height: 8px; }
+  .char-variant-2 .hair::before,
+  .char-variant-2 .hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 10px; height: 18px;
+    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
+  }
+  .char-variant-2 .hair::before {
+    left: 2px; transform: skewX(-20deg);
+    box-shadow: 13px -3px 0 -1px var(--hair), 13px -3px 0 2px var(--ink);
+  }
+  .char-variant-2 .hair::after { right: 2px; transform: skewX(20deg); }
   .char-variant-2 .mustache {
     display: block; top: 24px; left: 50%; transform: translateX(-50%);
-    width: 18px; height: 3px; background: var(--ink); border-radius: 3px;
+    width: 6px; height: 5px; background: var(--ink);
   }
-  .char-variant-1 .glasses {
-    display: block; top: 13px; left: 5px; right: 5px; height: 12px;
-    border: 2px solid var(--ink); border-radius: 2px; background: rgba(255, 246, 216, 0.16);
+  .char-variant-2 .cheek { width: 9px; height: 7px; background: var(--red); }
+
+  /* Mewtwo: lavender body, small ear nubs and a stepped purple tail. */
+  .char-variant-3 .hair { width: 44px; height: 12px; }
+  .char-variant-3 .hair::before,
+  .char-variant-3 .hair::after {
+    content: ""; position: absolute; top: -6px; width: 8px; height: 9px;
+    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
   }
-  .char-variant-1 .glasses::after {
-    content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
-    transform: translateX(-50%); background: var(--ink);
+  .char-variant-3 .hair::before { left: 3px; transform: skewX(12deg); }
+  .char-variant-3 .hair::after { right: 3px; transform: skewX(-12deg); }
+  .char-variant-3 .cheek { display: none; }
+  .char-variant-3 .mouth { width: 8px; height: 2px; bottom: 8px; }
+  .char-variant-3 .eye { width: 5px; height: 6px; top: 17px; }
+  .char-variant-3 .leg-r::after {
+    content: ""; position: absolute; right: -18px; bottom: 14px; width: 18px; height: 6px;
+    background: var(--hair); border: 3px solid var(--ink);
+    box-shadow: 12px -8px 0 -2px var(--hair), 12px -8px 0 1px var(--ink);
+  }
+
+  /* Suicune: pale blue body, mane-like crest and a purple forehead crystal. */
+  .char-variant-4 .hair { width: 50px; height: 12px; }
+  .char-variant-4 .hair::before,
+  .char-variant-4 .hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 14px; height: 10px;
+    background: var(--hair); border: 3px solid var(--ink); border-bottom: none;
+    border-radius: 8px 8px 0 0;
+  }
+  .char-variant-4 .hair::before { left: -2px; }
+  .char-variant-4 .hair::after { right: -2px; }
+  .char-variant-4 .mustache {
+    display: block; top: 4px; left: 50%; width: 9px; height: 9px;
+    background: #b9a7e0; border: 3px solid var(--ink);
+    transform: translateX(-50%) rotate(45deg); z-index: 5;
+  }
+  .char-variant-4 .cheek { display: none; }
+  .char-variant-4 .mouth { width: 8px; height: 3px; bottom: 7px; }
+  .char-variant-4 .torso::after {
+    left: 14px; right: 14px; bottom: 0; height: 10px;
+    background: #b9a7e0; border-top: 3px solid var(--ink);
+  }
+
+  /* Deoxys: purple body, dark angular head spikes and a red chest core. */
+  .char-variant-5 .hair::before,
+  .char-variant-5 .hair::after {
+    content: ""; position: absolute; bottom: 100%; width: 9px; height: 9px;
+    background: var(--hair); border: 3px solid var(--ink);
+    transform: rotate(45deg);
+  }
+  .char-variant-5 .hair::before { left: 4px; }
+  .char-variant-5 .hair::after { right: 4px; }
+  .char-variant-5 .cheek, .char-variant-5 .mouth { display: none; }
+  .char-variant-5 .torso::after {
+    left: 50%; right: auto; top: 8px; bottom: auto; width: 12px; height: 12px;
+    background: var(--red); border: 3px solid var(--ink);
+    transform: translateX(-50%) rotate(45deg);
   }
   .hair { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 42px; height: 14px; background: var(--hair, #3b2b23); border: 3px solid var(--ink); border-bottom: none; z-index: 3; }
   .head { position: absolute; top: 9px; left: 50%; transform: translateX(-50%); width: 42px; height: 38px; background: var(--skin, #f2c38b); border: 4px solid var(--ink); z-index: 2; }
@@ -1083,7 +1230,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-desk">
         <div class="office-slot{{if $desk.Active}} is-active{{else}} is-idle{{end}}" data-desk="{{$i}}"{{if $desk.TaskID}} data-task-id="{{$desk.TaskID}}"{{end}}>
           <span class="office-monitor"><span class="office-screen"></span><span class="office-stand"></span></span>
-          {{if $desk.Active}}<span class="mini-char mini-char-{{$desk.Variant}}" data-variant="{{$desk.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+          {{if $desk.Active}}<span class="mini-char mini-char-{{$desk.Variant}}" data-variant="{{$desk.Variant}}" title="{{charVariantName $desk.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
         </div>
         <div class="office-desk-label">{{if $desk.TaskID}}<b>{{$desk.Project}}</b>running{{else}}available{{end}}</div>
       </div>
@@ -1094,7 +1241,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-bench-grid">
       {{range .BenchSlots}}
         <div class="office-bench-slot{{if .Taken}} is-taken{{end}}">
-          {{if not .Taken}}<span class="mini-char mini-char-{{.Variant}}" data-variant="{{.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+          {{if not .Taken}}<span class="mini-char mini-char-{{.Variant}}" data-variant="{{.Variant}}" title="{{charVariantName .Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
         </div>
       {{end}}
       </div>
@@ -1109,7 +1256,8 @@ const indexHTML = `<!DOCTYPE html>
     <span class="poster poster-a"></span>
     <span class="poster poster-b"></span>
     {{if eq .Status "done"}}<span class="confetti"><i></i><i></i><i></i><i></i><i></i><i></i></span>{{end}}
-    <div class="char char-variant-{{charVariant .ID}}" data-variant="{{charVariant .ID}}" data-task-id="{{.ID}}">
+    {{$v := charVariant .ID}}
+    <div class="char char-variant-{{$v}}" data-variant="{{$v}}" data-task-id="{{.ID}}" title="{{charVariantName $v}}">
       {{if eq .Status "queued"}}<span class="zzz"><b>Z</b><b>z</b><b>z</b></span>{{end}}
       <div class="char-bob">
         <span class="hair"></span>
