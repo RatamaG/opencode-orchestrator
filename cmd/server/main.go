@@ -226,35 +226,21 @@ func charVariant(id string) int {
 
 // charVariantName returns the roster name for a character variant, used for
 // hover tooltips so each sprite is identifiable. Out-of-range values fall
-// back to an empty string. All six are shiny sprites; variant 1 (Zapdos)
-// kept its original index since its framing in the scene is the reference
-// look the rest of the roster was matched to.
+// back to an empty string. The roster is just two shiny legendaries,
+// alternating 1-and-1 across the six slots (so the bench always shows three
+// of each, interleaved) — variant 1 (Zapdos) kept its original index and
+// framing, since that was the reference look the roster was matched to.
 func charVariantName(v int) string {
-	switch v {
-	case 0:
-		return "Articuno"
-	case 1:
-		return "Zapdos"
-	case 2:
-		return "Moltres"
-	case 3:
+	if v%2 == 0 {
 		return "Rayquaza"
-	case 4:
-		return "Lugia"
-	case 5:
-		return "Ho-Oh"
 	}
-	return ""
+	return "Zapdos"
 }
 
 // charVariantFile returns the embedded sprite filename (without the .gif
-// suffix) for a character variant, e.g. "zapdos". Mostly the lowercase
-// roster name, except Ho-Oh whose filename drops the hyphen. Out-of-range
-// values fall back to an empty string.
+// suffix) for a character variant, e.g. "zapdos". It is the lowercase
+// roster name. Out-of-range values fall back to an empty string.
 func charVariantFile(v int) string {
-	if v == 5 {
-		return "hooh"
-	}
 	return strings.ToLower(charVariantName(v))
 }
 
@@ -739,60 +725,26 @@ const indexHTML = `<!DOCTYPE html>
   }
   .mini-torso::before { left: -8px; transform: rotate(14deg); }
   .mini-torso::after { right: -8px; transform: rotate(-14deg); }
-  /* Roster palettes, in the fixed order used by charVariant:
-     0 Charizard, 1 Zapdos, 2 Jolteon, 3 Mewtwo, 4 Suicune, 5 Deoxys.
-     Each variant also adds one small silhouette cue on the hair. */
-  .mini-char-0 { --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c; }
-  .mini-char-1 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
-  .mini-char-2 { --skin: #f5cf45; --hair: #d9a520; --shirt: #e8bc2d; }
-  .mini-char-3 { --skin: #c9b8df; --hair: #6a5a8b; --shirt: #b3a2cd; }
-  .mini-char-4 { --skin: #cfe9f5; --hair: #7fc4e6; --shirt: #e7f4fb; }
-  .mini-char-5 { --skin: #8b74c9; --hair: #392a5c; --shirt: #6f57a8; }
+  /* Roster palettes: just two shiny legendaries, alternating by parity to
+     match charVariantName (even = Rayquaza, odd = Zapdos), so the bench's
+     six slots always read as three of each, interleaved. Variant 1's
+     Zapdos look (and its crest cue) is unchanged from before. */
+  .mini-char-0, .mini-char-2, .mini-char-4 { --skin: #2f2640; --hair: #c43d6b; --shirt: #4a3a63; }
+  .mini-char-1, .mini-char-3, .mini-char-5 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
   .mini-char-0 .mini-hair::before,
-  .mini-char-0 .mini-hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 5px; height: 5px;
-    background: #f6d7a8; border: 2px solid var(--ink); border-bottom: none;
+  .mini-char-2 .mini-hair::before,
+  .mini-char-4 .mini-hair::before {
+    content: ""; position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%) rotate(180deg);
+    width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
+    border-bottom: 7px solid var(--hair); filter: drop-shadow(0 1px 0 var(--ink));
   }
-  .mini-char-0 .mini-hair::before { left: 2px; }
-  .mini-char-0 .mini-hair::after { right: 2px; }
-  .mini-char-1 .mini-hair::before {
+  .mini-char-1 .mini-hair::before,
+  .mini-char-3 .mini-hair::before,
+  .mini-char-5 .mini-hair::before {
     content: ""; position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%);
     width: 7px; height: 10px; background: var(--skin); border: 2px solid var(--ink); border-bottom: none;
     box-shadow: -7px 3px 0 -1px var(--skin), -7px 3px 0 1px var(--ink), 7px 3px 0 -1px var(--skin), 7px 3px 0 1px var(--ink);
   }
-  .mini-char-2 .mini-hair::before,
-  .mini-char-2 .mini-hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 6px; height: 10px;
-    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
-  }
-  .mini-char-2 .mini-hair::before { left: 1px; transform: skewX(-16deg); box-shadow: 7px -2px 0 -1px var(--hair), 7px -2px 0 1px var(--ink); }
-  .mini-char-2 .mini-hair::after { right: 1px; transform: skewX(16deg); }
-  .mini-char-3 .mini-hair { width: 18px; }
-  .mini-char-3 .mini-hair::before,
-  .mini-char-3 .mini-hair::after {
-    content: ""; position: absolute; top: -5px; width: 5px; height: 6px;
-    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
-  }
-  .mini-char-3 .mini-hair::before { left: 1px; transform: skewX(10deg); }
-  .mini-char-3 .mini-hair::after { right: 1px; transform: skewX(-10deg); }
-  .mini-char-4 .mini-hair { width: 24px; }
-  .mini-char-4 .mini-hair::before,
-  .mini-char-4 .mini-hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 9px; height: 7px;
-    background: var(--hair); border: 2px solid var(--ink); border-bottom: none;
-    border-radius: 5px 5px 0 0;
-  }
-  .mini-char-4 .mini-hair::before { left: -2px; }
-  .mini-char-4 .mini-hair::after { right: -2px; }
-  .mini-char-5 .mini-hair { width: 18px; }
-  .mini-char-5 .mini-hair::before,
-  .mini-char-5 .mini-hair::after {
-    content: ""; position: absolute; bottom: 100%; width: 6px; height: 6px;
-    background: var(--hair); border: 2px solid var(--ink);
-    transform: rotate(45deg);
-  }
-  .mini-char-5 .mini-hair::before { left: 1px; }
-  .mini-char-5 .mini-hair::after { right: 1px; }
 
   @media (max-width: 680px) {
     .office-scene { grid-template-columns: 1fr; }
