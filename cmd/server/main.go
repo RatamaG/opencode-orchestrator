@@ -43,14 +43,15 @@ func addr() string {
 }
 
 var tmpl = template.Must(template.New("index").Funcs(template.FuncMap{
-	"promptPreview":   promptPreview,
-	"promptTruncated": promptTruncated,
-	"durationLabel":   durationLabel,
-	"charVariant":     charVariant,
-	"charVariantName": charVariantName,
-	"charVariantFile": charVariantFile,
-	"usd":             formatUSD,
-	"tokens":          formatTokens,
+	"promptPreview":       promptPreview,
+	"promptTruncated":     promptTruncated,
+	"durationLabel":       durationLabel,
+	"charVariant":         charVariant,
+	"charVariantName":     charVariantName,
+	"charVariantFile":     charVariantFile,
+	"charVariantMiniFile": charVariantMiniFile,
+	"usd":                 formatUSD,
+	"tokens":              formatTokens,
 }).Parse(indexHTML))
 
 // promptPreviewMax is the most characters of a prompt shown inline on a
@@ -242,6 +243,14 @@ func charVariantName(v int) string {
 // roster name. Out-of-range values fall back to an empty string.
 func charVariantFile(v int) string {
 	return strings.ToLower(charVariantName(v))
+}
+
+// charVariantMiniFile returns the embedded, pre-cropped static PNG used for
+// the small desk/bench icons, e.g. "zapdos_mini". These are tightly cropped
+// to the sprite's own bounding box (no padding) so they frame well at 40px,
+// unlike the full GIF frame used for the big card.
+func charVariantMiniFile(v int) string {
+	return strings.ToLower(charVariantName(v)) + "_mini"
 }
 
 // preferredDesk returns the desk (0-4) a running task asks for, derived
@@ -989,7 +998,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-desk">
         <div class="office-slot{{if $desk.Active}} is-active{{else}} is-idle{{end}}" data-desk="{{$i}}"{{if $desk.TaskID}} data-task-id="{{$desk.TaskID}}"{{end}}>
           <span class="office-monitor"><span class="office-screen"></span><span class="office-stand"></span></span>
-          {{if $desk.Active}}<img class="mini-char" src="/assets/pokemon/{{charVariantFile $desk.Variant}}.gif" data-variant="{{$desk.Variant}}" alt="{{charVariantName $desk.Variant}}" title="{{charVariantName $desk.Variant}}">{{end}}
+          {{if $desk.Active}}<img class="mini-char" src="/assets/pokemon/{{charVariantMiniFile $desk.Variant}}.png" data-variant="{{$desk.Variant}}" alt="{{charVariantName $desk.Variant}}" title="{{charVariantName $desk.Variant}}">{{end}}
         </div>
         <div class="office-desk-label">{{if $desk.TaskID}}<b>{{$desk.Project}}</b>running{{else}}available{{end}}</div>
       </div>
@@ -1000,7 +1009,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-bench-grid">
       {{range .BenchSlots}}
         <div class="office-bench-slot{{if .Taken}} is-taken{{end}}">
-          {{if not .Taken}}<img class="mini-char" src="/assets/pokemon/{{charVariantFile .Variant}}.gif" data-variant="{{.Variant}}" alt="{{charVariantName .Variant}}" title="{{charVariantName .Variant}}">{{end}}
+          {{if not .Taken}}<img class="mini-char" src="/assets/pokemon/{{charVariantMiniFile .Variant}}.png" data-variant="{{.Variant}}" alt="{{charVariantName .Variant}}" title="{{charVariantName .Variant}}">{{end}}
         </div>
       {{end}}
       </div>
