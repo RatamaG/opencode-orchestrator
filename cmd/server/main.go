@@ -304,7 +304,9 @@ func officeDesks(tasks []store.Task) []officeDesk {
 // per roster Pokémon. A variant is busy when some desk is occupied (running)
 // by a task that hashes to it via charVariant; a busy variant's bench slot
 // renders empty instead of drawing the character, so the bench visibly
-// empties as work gets picked up. The six slots map 1:1 to variants 0-5.
+// empties as work gets picked up. The six slots map 1:1 to variants 0-5,
+// except the middle row (slots 2-3) is swapped left-to-right so the
+// three rows don't all read in the same left/right order.
 func officeBench(desks []officeDesk) []benchSlot {
 	var busy [6]bool
 	for _, d := range desks {
@@ -312,9 +314,10 @@ func officeBench(desks []officeDesk) []benchSlot {
 			busy[d.Variant] = true
 		}
 	}
+	order := [6]int{0, 1, 3, 2, 4, 5}
 	slots := make([]benchSlot, 6)
-	for i := range slots {
-		slots[i] = benchSlot{Variant: i, Taken: busy[i]}
+	for i, v := range order {
+		slots[i] = benchSlot{Variant: v, Taken: busy[v]}
 	}
 	return slots
 }
@@ -698,10 +701,10 @@ const indexHTML = `<!DOCTYPE html>
   .office-bench-slot {
     position: relative; width: 100%; aspect-ratio: 1 / 1.05; min-height: 46px;
     background: #39415e; border: 2px solid var(--ink);
-    display: flex; align-items: flex-end; justify-content: center;
+    display: flex; align-items: center; justify-content: center;
   }
   .office-bench-slot.is-taken { background: transparent; border: 2px dashed var(--ink); opacity: 0.4; }
-  .office-bench-slot .mini-char { bottom: 2px; transform: scale(0.82); z-index: 2; }
+  .office-bench-slot .mini-char { position: static; transform: scale(0.82); z-index: 2; }
 
   /* The desk and bench characters are the same real embedded sprite GIFs as
      the big card (see charVariantFile), just small and static-looking at
