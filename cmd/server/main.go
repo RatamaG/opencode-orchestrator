@@ -704,7 +704,7 @@ const indexHTML = `<!DOCTYPE html>
     display: flex; align-items: center; justify-content: center;
   }
   .office-bench-slot.is-taken { background: transparent; border: 2px dashed var(--ink); opacity: 0.4; }
-  .office-bench-slot .mini-char { position: static; transform: scale(0.82); z-index: 2; }
+  .office-bench-slot .mini-char { position: static; margin: 0; transform: scale(0.82); z-index: 2; }
 
   /* The desk and bench characters are the same real embedded sprite GIFs as
      the big card (see charVariantFile), just small and static-looking at
