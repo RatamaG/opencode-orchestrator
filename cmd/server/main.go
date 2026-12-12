@@ -833,8 +833,11 @@ const indexHTML = `<!DOCTYPE html>
      charVariant(task ID) in the template. The container only positions it
      and carries the status overlays (.zzz, .tear, .speech); the sprite keeps
      the old bob/celebrate/sleep animations via the .desk--* rules below. */
-  .char { position: absolute; left: 35%; bottom: 24px; width: 92px; height: 92px; transform: translateX(-50%); z-index: 2; }
-  .char-sprite { display: block; width: 92px; height: 92px; object-fit: contain; image-rendering: pixelated; }
+  .char { position: absolute; left: 35%; bottom: 44px; width: 108px; height: 108px; transform: translateX(-50%); z-index: 4; }
+  .char-sprite {
+    display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated;
+    filter: drop-shadow(0 6px 0 rgba(11, 14, 28, 0.35));
+  }
 
   .speech {
     position: absolute; top: -13px; right: -36px; z-index: 5;
