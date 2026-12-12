@@ -226,30 +226,35 @@ func charVariant(id string) int {
 
 // charVariantName returns the roster name for a character variant, used for
 // hover tooltips so each sprite is identifiable. Out-of-range values fall
-// back to an empty string.
+// back to an empty string. All six are shiny sprites; variant 1 (Zapdos)
+// kept its original index since its framing in the scene is the reference
+// look the rest of the roster was matched to.
 func charVariantName(v int) string {
 	switch v {
 	case 0:
-		return "Charizard"
+		return "Articuno"
 	case 1:
 		return "Zapdos"
 	case 2:
-		return "Jolteon"
+		return "Moltres"
 	case 3:
-		return "Mewtwo"
+		return "Rayquaza"
 	case 4:
-		return "Suicune"
+		return "Lugia"
 	case 5:
-		return "Deoxys"
+		return "Ho-Oh"
 	}
 	return ""
 }
 
 // charVariantFile returns the embedded sprite filename (without the .gif
-// suffix) for a character variant, e.g. "charizard". It is the lowercase
-// roster name, so the sprite order always matches charVariantName. Out-of-
-// range values fall back to an empty string.
+// suffix) for a character variant, e.g. "zapdos". Mostly the lowercase
+// roster name, except Ho-Oh whose filename drops the hyphen. Out-of-range
+// values fall back to an empty string.
 func charVariantFile(v int) string {
+	if v == 5 {
+		return "hooh"
+	}
 	return strings.ToLower(charVariantName(v))
 }
 
