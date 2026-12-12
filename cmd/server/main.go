@@ -694,56 +694,12 @@ const indexHTML = `<!DOCTYPE html>
   .office-bench-slot.is-taken { background: transparent; border: 2px dashed var(--ink); opacity: 0.4; }
   .office-bench-slot .mini-char { bottom: 2px; transform: scale(0.82); z-index: 2; }
 
-  /* Tiny seated roster Pokémon seen from behind: head/hair and torso.
-     Skin/hair/shirt vary per Pokémon via the numbered modifier classes
-     (charVariant of the occupying task, or the bench slot index). No facial
-     features are drawn here because the character faces the monitor. The
-     six bench slots and the large card sprite map to these same six
-     indices 1:1. */
+  /* The desk and bench characters are the same real embedded sprite GIFs as
+     the big card (see charVariantFile), just small and static-looking at
+     this size, instead of the old hand-drawn CSS blobs. */
   .mini-char {
-    --skin: #f2913d; --hair: #c0561f; --shirt: #e97a2c;
-    display: block; position: absolute; left: 50%; bottom: 8px; margin-left: -12px;
-    width: 24px; height: 34px; z-index: 2;
-  }
-  .mini-hair {
-    position: absolute; top: 0; left: 50%; transform: translateX(-50%);
-    width: 20px; height: 7px; background: var(--hair); border: 2px solid var(--ink); border-bottom: none; z-index: 3;
-  }
-  .mini-head {
-    position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
-    width: 20px; height: 16px; background: var(--skin); border: 2px solid var(--ink); z-index: 2;
-  }
-  .mini-eye { position: absolute; top: 5px; width: 3px; height: 4px; background: var(--ink); }
-  .mini-eye-l { left: 4px; } .mini-eye-r { right: 4px; }
-  .mini-torso {
-    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
-    width: 24px; height: 14px; background: var(--shirt); border: 2px solid var(--ink); z-index: 1;
-  }
-  .mini-torso::before, .mini-torso::after {
-    content: ""; position: absolute; top: 1px; width: 5px; height: 9px;
-    background: var(--shirt); border: 2px solid var(--ink);
-  }
-  .mini-torso::before { left: -8px; transform: rotate(14deg); }
-  .mini-torso::after { right: -8px; transform: rotate(-14deg); }
-  /* Roster palettes: just two shiny legendaries, alternating by parity to
-     match charVariantName (even = Rayquaza, odd = Zapdos), so the bench's
-     six slots always read as three of each, interleaved. Variant 1's
-     Zapdos look (and its crest cue) is unchanged from before. */
-  .mini-char-0, .mini-char-2, .mini-char-4 { --skin: #2f2640; --hair: #c43d6b; --shirt: #4a3a63; }
-  .mini-char-1, .mini-char-3, .mini-char-5 { --skin: #f7d63a; --hair: #232323; --shirt: #f2c81a; }
-  .mini-char-0 .mini-hair::before,
-  .mini-char-2 .mini-hair::before,
-  .mini-char-4 .mini-hair::before {
-    content: ""; position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%) rotate(180deg);
-    width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
-    border-bottom: 7px solid var(--hair); filter: drop-shadow(0 1px 0 var(--ink));
-  }
-  .mini-char-1 .mini-hair::before,
-  .mini-char-3 .mini-hair::before,
-  .mini-char-5 .mini-hair::before {
-    content: ""; position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%);
-    width: 7px; height: 10px; background: var(--skin); border: 2px solid var(--ink); border-bottom: none;
-    box-shadow: -7px 3px 0 -1px var(--skin), -7px 3px 0 1px var(--ink), 7px 3px 0 -1px var(--skin), 7px 3px 0 1px var(--ink);
+    display: block; position: absolute; left: 50%; bottom: 6px; margin-left: -20px;
+    width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; z-index: 2;
   }
 
   @media (max-width: 680px) {
@@ -1033,7 +989,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-desk">
         <div class="office-slot{{if $desk.Active}} is-active{{else}} is-idle{{end}}" data-desk="{{$i}}"{{if $desk.TaskID}} data-task-id="{{$desk.TaskID}}"{{end}}>
           <span class="office-monitor"><span class="office-screen"></span><span class="office-stand"></span></span>
-          {{if $desk.Active}}<span class="mini-char mini-char-{{$desk.Variant}}" data-variant="{{$desk.Variant}}" title="{{charVariantName $desk.Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+          {{if $desk.Active}}<img class="mini-char" src="/assets/pokemon/{{charVariantFile $desk.Variant}}.gif" data-variant="{{$desk.Variant}}" alt="{{charVariantName $desk.Variant}}" title="{{charVariantName $desk.Variant}}">{{end}}
         </div>
         <div class="office-desk-label">{{if $desk.TaskID}}<b>{{$desk.Project}}</b>running{{else}}available{{end}}</div>
       </div>
@@ -1044,7 +1000,7 @@ const indexHTML = `<!DOCTYPE html>
       <div class="office-bench-grid">
       {{range .BenchSlots}}
         <div class="office-bench-slot{{if .Taken}} is-taken{{end}}">
-          {{if not .Taken}}<span class="mini-char mini-char-{{.Variant}}" data-variant="{{.Variant}}" title="{{charVariantName .Variant}}"><span class="mini-hair"></span><span class="mini-head"></span><span class="mini-torso"></span></span>{{end}}
+          {{if not .Taken}}<img class="mini-char" src="/assets/pokemon/{{charVariantFile .Variant}}.gif" data-variant="{{.Variant}}" alt="{{charVariantName .Variant}}" title="{{charVariantName .Variant}}">{{end}}
         </div>
       {{end}}
       </div>
