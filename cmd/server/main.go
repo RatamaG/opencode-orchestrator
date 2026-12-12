@@ -796,14 +796,6 @@ const indexHTML = `<!DOCTYPE html>
     background: #7fd4ff; border: 2px solid var(--ink); animation: tear-drop 1.6s steps(3, end) -0.8s infinite;
   }
 
-  .confetti { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
-  .confetti i { position: absolute; top: -14px; width: 7px; height: 11px; background: #ffd23f; animation: confetti-fall 2.6s linear infinite; }
-  .confetti i:nth-child(1) { left: 12%; background: #ef476f; animation-delay: -0.3s; transform: translate(1px, 36px) rotate(50deg); }
-  .confetti i:nth-child(2) { left: 28%; background: #ffd23f; animation-delay: -1.4s; transform: translate(4px, 104px) rotate(190deg); }
-  .confetti i:nth-child(3) { left: 46%; background: #06d6a0; animation-delay: -2s; transform: translate(-2px, 150px) rotate(290deg); }
-  .confetti i:nth-child(4) { left: 63%; background: #118ab2; animation-delay: -0.9s; transform: translate(3px, 68px) rotate(120deg); }
-  .confetti i:nth-child(5) { left: 79%; background: #ef476f; animation-delay: -1.8s; transform: translate(-3px, 132px) rotate(230deg); }
-  .confetti i:nth-child(6) { left: 91%; background: #ffd23f; animation-delay: -2.3s; transform: translate(0, 168px) rotate(330deg); }
 
   .desk-furniture { position: absolute; left: 0; right: 0; bottom: 0; height: 100px; z-index: 3; pointer-events: none; }
   .desk-top { position: absolute; bottom: 33px; left: 5%; right: 5%; height: 13px; background: #d99a55; border: 3px solid var(--ink); }
@@ -924,11 +916,6 @@ const indexHTML = `<!DOCTYPE html>
     30% { opacity: 1; }
     100% { transform: translateY(22px); opacity: 0; }
   }
-  @keyframes confetti-fall {
-    0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
-    50% { transform: translate(5px, 96px) rotate(180deg); opacity: 1; }
-    100% { transform: translate(-4px, 192px) rotate(360deg); opacity: 0.2; }
-  }
   @keyframes screen-flicker {
     0%, 100% { filter: brightness(1); }
     50% { filter: brightness(1.18); }
@@ -1026,7 +1013,6 @@ const indexHTML = `<!DOCTYPE html>
   <div class="scene" aria-hidden="true">
     <span class="poster poster-a"></span>
     <span class="poster poster-b"></span>
-    {{if eq .Status "done"}}<span class="confetti"><i></i><i></i><i></i><i></i><i></i><i></i></span>{{end}}
     {{$v := charVariant .ID}}
     {{$file := charVariantFile $v}}
     <div class="char" data-variant="{{$v}}" data-task-id="{{.ID}}">
